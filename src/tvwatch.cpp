@@ -469,3 +469,28 @@ void tvWatchHold(const GameTv* tv) {
     }
     put(held, alive ? id : -1);
 }
+
+struct Mine { Mine() { g_mine = GetCurrentThreadId(); } ~Mine() { g_mine = 0; } };  // nos appels ne comptent pas comme ceux du jeu
+int tvWarmStart() {
+    Mine m;
+    for (uint32_t k : kKnownTv) if (const int id = vh::invoke<int>(kNat[SetHash].id, k); id >= 0) return id;
+    return -1;
+}
+bool tvWarmReady(int id) { return vh::invoke<int>(0x0435B9DE747F9CE2ull, id) == 2; }
+int tvWarmPut(Entity e, int id) {
+    Mine m;
+    vh::invoke<void>(kNat[Volume].id, id, 0.f);
+    const int ok = vh::invoke<int>(kNat[UpdEnt].id, e, 0, id) & 0xFF;
+    vh::invoke<void>(kNat[AttachEnt].id, id, e);
+    vh::invoke<void>(0xB89B3E498232E254ull, e, TRUE);  // l'écran s'allume
+    vh::invoke<void>(kNat[AttachRt].id, id, e, 0x05D79562u);
+    vh::invoke<void>(kNat[Play].id, id);
+    vh::invoke<void>(kNat[Volume].id, id, 0.f);
+    return ok;
+}
+void tvWarmEnd(Entity e, int id) {
+    Mine m;
+    if (e.valid() && ENTITY::DOES_ENTITY_EXIST(e)) vh::invoke<BOOL>(kNat[UpdEnt].id, e, 0, -1);
+    vh::invoke<void>(kNat[Stop].id, id);
+    vh::invoke<void>(kNat[Release].id, id);
+}

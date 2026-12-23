@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 2.5
+  ViceTV 3.0
   YouTube et Twitch directement dans GTA VI
   Mod créé par xolde
 ==============================================================
@@ -21,10 +21,13 @@ CE QUE LE MOD APPORTE
 - Les télés du jeu : ViceTV s'affiche dans l'écran même de la télé.
 - 5 façons de regarder : sur le téléphone, en paysage, en plein écran,
   sur une télé, ou dans un coin de l'écran pendant que tu joues.
+- Une longue vidéo reprend là où tu l'avais laissée, avec un historique.
+- Les vidéos s'enchaînent toutes seules, avec les playlists YouTube.
 - Favoris, vidéo suivante, avance et recul de 10 secondes, volume.
 - Lecture d'un lien YouTube ou Twitch copié.
 - Qualité au choix : 360p, 480p, 720p ou 1080p.
-- Tout se fait au clavier ou à la manette, et tout est en français.
+- Le téléphone sert de télécommande : la télé ne montre que la vidéo.
+- Tout se fait au clavier ou à la manette, en français ou en anglais.
 
 
 CE QU'IL FAUT
@@ -36,7 +39,7 @@ CE QU'IL FAUT
 - Le mod Homestead est un plus, pas une obligation : il ajoute le
   changement de chaîne sur les télés.
 
-Le mod a été fait et testé avec VODKA 0.9.1.
+Le mod a été fait et testé avec VODKA 0.9.2.
 
 
 INSTALLATION
@@ -45,6 +48,7 @@ INSTALLATION
 2. Clic droit sur le zip, puis "Extraire tout".
 3. Dans le dossier extrait, double-clique sur Installer.bat.
    Il trouve ton jeu tout seul et copie le mod au bon endroit.
+   Il te demande d'abord ta langue.
    Si ViceHook manque, il te propose de l'installer en même temps.
    Si Windows affiche un avertissement, c'est parce que le fichier
    n'est pas signé.
@@ -60,9 +64,10 @@ ViceHook, copie aussi fichiers\ViceHook\ViceHook.dll au même endroit.
 Tu dois obtenir :
    mods\ViceHook.dll
    mods\ViceTV.asi
-   mods\ViceTV\tools\yt-dlp.exe
+   mods\ViceTV\tools\yt-dlp.zip  (le mod le déplie tout seul en un
+                                  dossier yt-dlp au premier lancement)
    mods\ViceTV\tools\ffmpeg.exe
-   mods\ViceTV\tools\deno.exe
+   mods\ViceTV\tools\vicetv-js.exe
 
 
 COMMENT ÇA MARCHE
@@ -81,14 +86,16 @@ Pendant une vidéo
    F5 gardée 1 seconde .............. tout arrêter
    F ou Y, dans le lecteur .......... plein écran / paysage
    Espace ........................... pause / lecture
+   Droite ou gauche gardée .......... avance ou recul, de plus en plus
+                                      vite ; lâche pour repartir de là
 
 À la manette, une fois l'appli fermée
    LB + RB ensemble ................. pause / lecture
    LB + RB gardées 1 seconde ........ quitter la vidéo
 
 En cherchant une autre vidéo dans l'appli
-   La vidéo en cours reste dans la barre du bas, avec un bouton pause
-   (Y ou Espace) et une croix pour la quitter (X ou Suppr).
+   La vidéo en cours reste dans la barre du bas. Y ou F y retourne, Y
+   gardée ou Espace la met en pause, X ou Suppr la quitte.
    Dans l'onglet Favoris, X et Suppr retirent le favori choisi.
 
 Regarder sur une télé du jeu
@@ -96,9 +103,30 @@ Regarder sur une télé du jeu
    Avec Homestead, allume la télé et change de chaîne : ViceTV est la
    chaîne d'après.
    Du rose passe à gauche puis à droite pendant 1 à 2 secondes : c'est
-   normal, le mod vérifie que l'image est bien dans l'écran.
+   normal, le mod vérifie que l'image est bien dans l'écran. Sur un
+   modèle de télé jamais essayé, ça peut durer quelques secondes de
+   plus, la première fois seulement.
    F5 te rend les commandes et la vidéo continue. Plus tu t'éloignes,
    plus le son baisse.
+
+Le téléphone en télécommande
+   Pendant que la télé joue, appuie sur F5 pour reprendre la main, sors
+   le téléphone et ouvre ViceTV. Tu choisis et tu règles tout depuis le
+   téléphone.
+   "Regarder sur le téléphone" y ramène la vidéo sans la recommencer.
+   Dans l'autre sens, "Télé" l'envoie sur la télé la plus proche.
+
+Reprise, historique et playlists
+   L'onglet "Mes vidéos" garde tes favoris, ton historique et tes
+   playlists. X ou Suppr y retire la vidéo choisie.
+   Une vidéo de plus de 8 minutes reprend où tu en étais ; le bouton de
+   gauche du lecteur la remet au début.
+   Pour une playlist : fais une recherche YouTube puis "Playlists", ou
+   copie son lien et choisis "Lire le lien copié" dans les Réglages. Le
+   cœur la garde. Les playlists privées ne marchent pas : mets la tienne
+   en "non répertoriée".
+   À la fin d'une vidéo, la suivante part après 5 secondes. Ça se coupe
+   dans les Réglages, "Enchaîner les vidéos".
 
 Regarder en jouant
    Dans le lecteur, choisis "Coin", ou "Paysage" puis F5.
@@ -106,8 +134,9 @@ Regarder en jouant
 
 LES RÉGLAGES
 ------------
-Dans l'onglet Réglages de l'appli : qualité, volume, touche de l'appli
-(F5, F1, B, P ou M), image et lumière de la télé.
+Dans l'onglet Réglages de l'appli : langue, qualité, volume, touche de l'appli
+(F5, F1, B, P ou M), image et lumière de la télé,
+enchaînement des vidéos.
 Si ton PC peine, baisse la qualité. En plein écran, monte en 720p ou
 1080p pour une image plus nette.
 
@@ -121,8 +150,10 @@ EN CAS DE PROBLÈME
 - L'antivirus râle : le mod n'est pas signé et il s'ajoute au jeu, ce
   qui peut suffire à déclencher une alerte. Si tu as un doute, fais
   analyser le fichier avant de l'utiliser.
-- YouTube ne marche plus du tout : remplace ViceTV\tools\yt-dlp.exe par
-  la dernière version : https://github.com/yt-dlp/yt-dlp/releases
+- YouTube ne marche plus du tout : télécharge yt-dlp_win.zip ici,
+  https://github.com/yt-dlp/yt-dlp/releases
+  renomme-le yt-dlp.zip et mets-le dans ViceTV\tools, jeu fermé. Le mod
+  s'occupe du reste au lancement.
 - L'image sur la télé pose problème : Réglages, "Image sur la télé",
   choisis "Par-dessus".
 - Pour demander de l'aide, envoie le fichier ViceTV\vicetv.log.
@@ -130,12 +161,17 @@ EN CAS DE PROBLÈME
 
 BON À SAVOIR
 ------------
+- Si une vidéo YouTube commence par une pub, YouTube ne la donne
+  qu'après quelques secondes : un compte à rebours s'affiche.
 - Les pubs Twitch passent, et les rediffusions réservées aux abonnés
   restent réservées aux abonnés.
 - Le téléphone en paysage est dessiné à l'écran : le jeu ne permet pas
   de tourner celui que le personnage tient.
 - Le mod ne demande aucun compte ni mot de passe. Tes favoris et tes
-  recherches restent sur ton PC, dans le dossier ViceTV.
+  recherches et ton historique restent sur ton PC, dans le dossier
+  ViceTV.
+- À chaque partie, il demande à GitHub si une nouvelle version existe et
+  te prévient. Il ne télécharge rien tout seul.
 - Pour le désinstaller : supprime ViceTV.asi et le dossier ViceTV.
   Garde ViceHook si tu as d'autres mods.
 
@@ -148,9 +184,10 @@ licences dans le dossier "fichiers\licences" :
    ViceHook (0x000NULL) ... https://github.com/0x000NULL/vicehook
    VISE (letilav0) ........ méthode pour l'icône du téléphone
    yt-dlp ................. https://github.com/yt-dlp/yt-dlp
-   FFmpeg ................. https://ffmpeg.org  (version LGPL, compilée
-                            par https://github.com/BtbN/FFmpeg-Builds)
-   Deno ................... https://deno.com
+   FFmpeg ................. https://ffmpeg.org  (version LGPL allégée pour
+                            ViceTV, avec dav1d de VideoLAN)
+   QuickJS-ng ............. https://github.com/quickjs-ng/quickjs  (avec
+                            mimalloc, dans vicetv-js.exe)
 
 
                                               ViceTV, créé par xolde

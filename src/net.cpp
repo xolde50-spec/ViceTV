@@ -1,4 +1,5 @@
 #include "net.h"
+#include "lang.h"
 #include <wincodec.h>
 #include <winhttp.h>
 #include <algorithm>
@@ -121,11 +122,11 @@ bool youtubeSearch(const std::string& words, const char* params, std::vector<Vid
     const ULONGLONG t0 = GetTickCount64();
     std::string r;
     int code = http("https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
-                    "{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20261201.01.00\",\"hl\":\"fr\",\"gl\":\"FR\"}},\"query\":\"" + esc(words) + "\",\"params\":\"" + params + "\"}",
+                    std::string("{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20261201.01.00\",\"hl\":\"") + (g_lang ? "en\",\"gl\":\"US" : "fr\",\"gl\":\"FR") + "\"}},\"query\":\"" + esc(words) + "\",\"params\":\"" + params + "\"}",
                     {"Content-Type: application/json"}, r);
     if (code == 200) videos(J::parse(r), out);
     if (out.empty()) {  // YouTube a changé quelque chose : l'outil, plus lent, sait encore faire
-        std::wstring cmd = quoteArg(g_paths.ytdlp) + L" --ignore-config --no-warnings --encoding utf-8 --socket-timeout 15 --flat-playlist --print " +
+        std::wstring cmd = quoteArg(ytdlpPath()) + L" --ignore-config --no-warnings --encoding utf-8 --socket-timeout 15 --flat-playlist --print " +
                            quoteArg(L"%(id)s|~|%(duration_string)s|~|%(live_status)s|~|%(channel)s|~|%(title)s") + L" -- " + quoteArg(L"ytsearch15:" + wide(words));
         std::string o;
         int c2 = runCapture(cmd, o, 30000, nullptr);
@@ -145,10 +146,81 @@ bool youtubeSearch(const std::string& words, const char* params, std::vector<Vid
             i.thumb = "https://i.ytimg.com/vi/" + i.id + "/mqdefault.jpg";
             out.push_back(i);
         }
-        if (out.empty()) err = code == 0 && c2 ? "Pas de connexion internet" : "Aucun résultat";
+        if (out.empty()) err = code == 0 && c2 ? T("Pas de connexion internet") : T("Aucun résultat");
     }
     tvLog("recherche : %d vidéos, http %d, %llu ms", (int)out.size(), code, GetTickCount64() - t0);
     return !out.empty();
+}
+// ---- YouTube : playlists. Publiques ou non répertoriées ; les privées demandent un compte, que ViceTV n'a pas.
+bool goodPlaylist(const std::string& s) {
+    if (s.size() < 10 || s.size() > 80) return false;
+    for (unsigned char c : s) if (!(isalnum(c) || c == '_' || c == '-')) return false;
+    return s != "WL" && s != "LL";
+}
+static std::string client() { return std::string("{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20261201.01.00\",\"hl\":\"") + (g_lang ? "en\",\"gl\":\"US" : "fr\",\"gl\":\"FR") + "\"}},"; }
+static void lists(const J& j, std::vector<Vid>& out) {
+    if (j.t == J::Arr) for (auto& x : j.a) lists(x, out);
+    if (j.t != J::Obj) return;
+    for (auto& p : j.o) {
+        const J& v = p.second;
+        if (p.first != "lockupViewModel") { lists(v, out); continue; }
+        if (v["contentType"].str() != "LOCKUP_CONTENT_TYPE_PLAYLIST") continue;
+        Vid i;
+        i.kind = 5, i.id = v["contentId"].str();
+        if (!goodPlaylist(i.id)) continue;
+        const J& m = v["metadata"]["lockupMetadataViewModel"];
+        const J& t = v["contentImage"]["collectionThumbnailViewModel"]["primaryThumbnail"]["thumbnailViewModel"];
+        i.title = clean(m["title"]["content"].str()), i.channel = clean(m["metadata"]["contentMetadataViewModel"]["metadataRows"][0]["metadataParts"][0]["text"]["content"].str());
+        for (auto& x : t["image"]["sources"].a) if (i.thumb.empty() || x["width"].n <= 720) i.thumb = x["url"].str();
+        for (auto& o : t["overlays"].a) for (auto& b : o["thumbnailOverlayBadgeViewModel"]["thumbnailBadges"].a) if (i.len.empty()) i.len = clean(b["thumbnailBadgeViewModel"]["text"].str());
+        out.push_back(i);
+    }
+}
+bool youtubeLists(const std::string& words, std::vector<Vid>& out, std::string& err) {
+    out.clear();
+    std::string r;
+    const int code = http("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", client() + "\"query\":\"" + esc(words) + "\",\"params\":\"EgIQAw%3D%3D\"}", {"Content-Type: application/json"}, r);
+    if (code == 200) lists(J::parse(r), out);
+    if (out.empty()) err = code ? T("Aucun résultat") : T("Pas de connexion internet");
+    tvLog("recherche : %d playlists, http %d", (int)out.size(), code);
+    return !out.empty();
+}
+bool youtubeList(const std::string& id, std::vector<Vid>& out, std::string& title, std::string& err) {
+    out.clear();
+    if (!goodPlaylist(id)) return err = T("Adresse invalide"), false;
+    const ULONGLONG t0 = GetTickCount64();
+    // un « mix » (RD et l'identifiant d'une vidéo) n'existe qu'à partir de cette vidéo
+    const std::string first = id.rfind("RD", 0) == 0 && goodVideo(id.substr(id.size() - 11)) ? ",\"videoId\":\"" + id.substr(id.size() - 11) + "\"" : "";
+    std::string r;
+    const int code = http("https://www.youtube.com/youtubei/v1/next?prettyPrint=false", client() + "\"playlistId\":\"" + id + "\"" + first + "}", {"Content-Type: application/json"}, r);
+    const J j = J::parse(r);
+    const J& p = j["contents"]["twoColumnWatchNextResults"]["playlist"]["playlist"];
+    title = clean(p["title"].str());
+    for (auto& c : p["contents"].a) {
+        const J& v = c["playlistPanelVideoRenderer"];
+        Vid i;
+        i.id = v["videoId"].str(), i.len = runs(v["lengthText"]);
+        if (!goodVideo(i.id) || i.len.empty()) continue;  // supprimée ou privée : pas de durée
+        i.title = clean(runs(v["title"])), i.channel = clean(runs(v["longBylineText"]));
+        i.thumb = "https://i.ytimg.com/vi/" + i.id + "/mqdefault.jpg";
+        out.push_back(i);
+    }
+    if (out.empty()) err = code == 200 ? T("Playlist vide, privée ou introuvable") : T("Pas de connexion internet");
+    tvLog("playlist : %d vidéos, http %d, %llu ms", (int)out.size(), code, GetTickCount64() - t0);
+    return !out.empty();
+}
+std::string latestVersion() {
+    std::string r;
+#ifdef TESTVER
+    const char* at = "http://127.0.0.1:8099/rel.json";
+#else
+    const char* at = "https://api.github.com/repos/xolde50-spec/ViceTV/releases/latest";
+#endif
+    if (http(at, "", {"Accept: application/vnd.github+json"}, r, 8000) != 200) return "";
+    std::string t = J::parse(r)["tag_name"].str();
+    if (!t.empty() && (t[0] == 'v' || t[0] == 'V')) t.erase(0, 1);
+    if (t.empty() || t.size() > 8 || t.find_first_not_of("0123456789.") != std::string::npos) return "";
+    return t;
 }
 static std::string urlEnc(const std::string& s) {
     std::string o;
@@ -163,7 +235,7 @@ std::vector<std::string> youtubeSuggest(const std::string& words) {
     std::vector<std::string> v;
     std::string r;
     J j;
-    if (http("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=fr&gl=FR&oe=utf-8&q=" + urlEnc(words), "", {}, r, 4000) == 200)
+    if (http("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&oe=utf-8&" + std::string(g_lang ? "hl=en&gl=US" : "hl=fr&gl=FR") + "&q=" + urlEnc(words), "", {}, r, 4000) == 200)
         for (auto& s : (j = J::parse(r))[1].a) if (v.size() < 6) v.push_back(clean(s.str()));
     return v;
 }
@@ -178,20 +250,20 @@ static std::string people(double n) {
     char b[32];
     if (n >= 1000) snprintf(b, sizeof(b), "%.1f k", n / 1000);
     else snprintf(b, sizeof(b), "%.0f", n);
-    for (char* p = b; *p; p++) if (*p == '.') *p = ',';
+    for (char* p = b; *p; p++) if (*p == '.' && !g_lang) *p = ',';
     return b;
 }
 static void fillLive(Vid& v, const J& s) {
     v.live = true;
     v.title = clean(s["title"].str());
     const std::string g = s["game"]["displayName"].str();
-    v.meta = people(s["viewersCount"].n) + " spectateurs" + (g.empty() ? "" : "  ·  " + g);
+    v.meta = people(s["viewersCount"].n) + T(" spectateurs") + (g.empty() ? "" : "  ·  " + g);
     v.thumb = s["previewImageURL"].str();
 }
 bool twitchTop(std::vector<Vid>& out, std::string& err) {
     out.clear();
     const ULONGLONG t0 = GetTickCount64();
-    J d = gql("{\"query\":\"query{streams(first:24,options:{sort:VIEWER_COUNT,broadcasterLanguages:[FR]}){edges{node{title viewersCount previewImageURL(width:640,height:360) "
+    J d = gql(std::string("{\"query\":\"query{streams(first:24,options:{sort:VIEWER_COUNT,broadcasterLanguages:[") + (g_lang ? "EN" : "FR") + "]}){edges{node{title viewersCount previewImageURL(width:640,height:360) "
               "broadcaster{login displayName profileImageURL(width:70)} game{displayName}}}}}\"}");
     for (auto& e : d["streams"]["edges"].a) {
         const J& n = e["node"];
@@ -201,7 +273,7 @@ bool twitchTop(std::vector<Vid>& out, std::string& err) {
         fillLive(v, n);
         out.push_back(v);
     }
-    if (out.empty()) err = "Twitch ne répond pas";
+    if (out.empty()) err = T("Twitch ne répond pas");
     tvLog("twitch : %d directs, %llu ms", (int)out.size(), GetTickCount64() - t0);
     return !out.empty();
 }
@@ -215,7 +287,7 @@ void twitchStatus(std::vector<Vid>& u) {
             if (v.kind == 1 && v.id == n["login"].str()) {
                 v.channel = n["displayName"].str(), v.avatar = n["profileImageURL"].str();
                 if (n["stream"].t == J::Obj) fillLive(v, n["stream"]);
-                else v.live = false, v.meta = "Hors ligne", v.title = v.channel, v.thumb.clear();
+                else v.live = false, v.meta = T("Hors ligne"), v.title = v.channel, v.thumb.clear();
             }
 }
 
@@ -224,7 +296,7 @@ static std::string count(double n) {  // 850, 9,4 k, 121 k, 1,7 M
     if (n >= 999500) snprintf(b, sizeof(b), n >= 9950000 ? "%.0f M" : "%.1f M", n / 1e6);
     else if (n >= 1000) snprintf(b, sizeof(b), n >= 9950 ? "%.0f k" : "%.1f k", n / 1000);
     else snprintf(b, sizeof(b), "%.0f", n);
-    for (char* p = b; *p; p++) if (*p == '.') *p = ',';
+    for (char* p = b; *p; p++) if (*p == '.' && !g_lang) *p = ',';
     return b;
 }
 static std::string lenText(double t) {
@@ -244,6 +316,11 @@ static std::string ago(const std::string& iso) {  // 2026-12-22T16:45:08Z -> « 
     GetSystemTimeAsFileTime(&b);
     const double dt = std::max(0.0, ((double)(uint64_t(b.dwHighDateTime) << 32 | b.dwLowDateTime) - (double)(uint64_t(a.dwHighDateTime) << 32 | a.dwLowDateTime)) / 1e7);
     struct { double unit; const char *one, *more; } u[] = {{31557600, "an", "ans"}, {2629800, "mois", "mois"}, {604800, "semaine", "semaines"}, {86400, "jour", "jours"}, {3600, "heure", "heures"}, {60, "minute", "minutes"}};
+    if (g_lang) {
+        const char* en[] = {"year", "month", "week", "day", "hour", "minute"};
+        for (int k = 0; k < 6; k++) if (const int c = (int)(dt / u[k].unit)) return std::to_string(c) + " " + en[k] + (c > 1 ? "s" : "") + " ago";
+        return "just now";
+    }
     for (auto& x : u) if (dt >= x.unit) return "il y a " + std::to_string((int)(dt / x.unit)) + " " + (dt / x.unit < 2 ? x.one : x.more);
     return "à l'instant";
 }
@@ -261,23 +338,23 @@ static void subsOnly(std::vector<Vid>& v) {  // beaucoup de chaînes gardent leu
     bool no = false;
     for (size_t i = 0; i < v.size(); i++) {
         if (i < n) no = !J::parse(d[("v" + std::to_string(i)).c_str()]["value"].str())["chansub"]["restricted_bitrates"].a.empty();
-        if (no) v[i].meta = join({"Abonnés", v[i].meta});
+        if (no) v[i].meta = join({T("Abonnés"), v[i].meta});
     }
 }
 bool twitchChannel(const std::string& login0, Channel& o, std::string& err) {
     o = Channel{}, err.clear();
     std::string login = login0;
     for (char& c : login) c = (char)tolower((unsigned char)c);
-    if (!goodChannel(login)) return err = "Nom de chaîne invalide", false;
+    if (!goodChannel(login)) return err = T("Nom de chaîne invalide"), false;
     const ULONGLONG t0 = GetTickCount64();
     const std::string vid = "{edges{node{id title status lengthSeconds viewCount publishedAt previewThumbnailURL(width:640,height:360) game{displayName}}}} ",
                       clip = "{edges{node{slug title viewCount durationSeconds createdAt thumbnailURL(width:480,height:272) game{displayName}}}} ";
     J d = gql("{\"query\":\"query{user(login:\\\"" + login + "\\\"){displayName description followers{totalCount} profileImageURL(width:70) lastBroadcast{startedAt title game{displayName}} "
               "stream{title viewersCount previewImageURL(width:640,height:360) game{displayName}} vods:videos(first:20,type:ARCHIVE,sort:TIME)" + vid +
               "best:videos(first:20,type:HIGHLIGHT,sort:TIME)" + vid + "clips(first:20,criteria:{period:LAST_MONTH})" + clip + "old:clips(first:20,criteria:{period:ALL_TIME})" + clip + "}}\"}");
-    if (!d) return err = "Twitch ne répond pas", false;
+    if (!d) return err = T("Twitch ne répond pas"), false;
     const J& u = d["user"];
-    if (u.t != J::Obj) return err = "Cette chaîne n'existe pas", false;
+    if (u.t != J::Obj) return err = T("Cette chaîne n'existe pas"), false;
     o.login = login, o.name = u["displayName"].str(), o.about = clean(u["description"].str()), o.avatar = u["profileImageURL"].str();
     o.followers = count(u["followers"]["totalCount"].n) + " followers";
     const J& lb = u["lastBroadcast"];
@@ -295,14 +372,14 @@ bool twitchChannel(const std::string& login0, Channel& o, std::string& err) {
         const J& n = e["node"];
         Vid v = base(3);
         v.id = n["id"].str(), v.title = clean(n["title"].str()), v.len = lenText(n["lengthSeconds"].n), v.thumb = n["previewThumbnailURL"].str();
-        v.meta = join({n["status"].str() == "RECORDING" ? "En cours" : "", count(n["viewCount"].n) + " vues", ago(n["publishedAt"].str())});
+        v.meta = join({n["status"].str() == "RECORDING" ? T("En cours") : "", count(n["viewCount"].n) + T(" vues"), ago(n["publishedAt"].str())});
         if (!v.id.empty() && v.id.find_first_not_of("0123456789") == std::string::npos) o.vods.push_back(v);
     }
     for (auto& e : (u["clips"]["edges"].a.empty() ? u["old"] : u["clips"])["edges"].a) {
         const J& n = e["node"];
         Vid v = base(4);
         v.id = n["slug"].str(), v.title = clean(n["title"].str()), v.len = lenText(n["durationSeconds"].n), v.thumb = n["thumbnailURL"].str();
-        v.meta = join({count(n["viewCount"].n) + " vues", ago(n["createdAt"].str())});
+        v.meta = join({count(n["viewCount"].n) + T(" vues"), ago(n["createdAt"].str())});
         if (!v.id.empty() && v.id.find_first_of("\"\\ ") == std::string::npos) o.clips.push_back(v);
     }
     subsOnly(o.vods);
@@ -508,16 +585,23 @@ static bool readTool(const std::string& out, int code, Stream& s) {
         else if (l.rfind("C|", 0) == 0) s.channel = l.substr(2) == "NA" ? "" : clean(l.substr(2));
         else if (l.rfind("L|", 0) == 0) s.live = l == "L|True";
         else if (l.rfind("D|", 0) == 0) s.duration = atof(l.c_str() + 2);
-        else if (l.rfind("A|", 0) == 0) s.ua = l.substr(2) == "NA" ? "" : l.substr(2);
+        else if (l.rfind("W|", 0) == 0) {  // une pub ouvre la vidéo : YouTube refuse la lecture tant qu'elle ne serait pas passée
+            for (const char* p = l.c_str() + 2; *p;) {
+                if (*p < '0' || *p > '9') { p++; continue; }
+                char* e = nullptr;
+                s.ready = std::max(s.ready, strtoll(p, &e, 10)), p = e;
+            }
+            if (s.ready > time(nullptr) + 60) s.ready = time(nullptr) + 60;
+        } else if (l.rfind("A|", 0) == 0) s.ua = l.substr(2) == "NA" ? "" : l.substr(2);
         else if (l.rfind("http://", 0) == 0 || l.rfind("https://", 0) == 0) u.push_back(l);
         else if (l.rfind("ERROR", 0) == 0) err = l;
     }
     if (!u.empty()) return s.v = u[0], s.a = u.size() > 1 ? u[1] : "", s.at = GetTickCount64(), true;
     auto has = [&](const char* t) { return err.find(t) != std::string::npos; };
     if (has("not a bot")) g_calm = GetTickCount64() + 600000;
-    s.error = has("offline") || has("not currently live") ? "Cette chaîne n'est pas en direct" : has("does not exist") ? "Cette chaîne n'existe pas" : has("Private") ? "Vidéo privée"
-              : has("confirm your age") ? "Vidéo réservée aux adultes connectés" : has("subscriber-only") ? "Réservé aux abonnés de la chaîne" : code == -1 ? "yt-dlp introuvable (mod radio)"
-              : has("getaddrinfo") || has("timed out") ? "Pas de connexion internet" : has("not a bot") ? "YouTube demande une vérification : attends quelques minutes" : "Impossible d'ouvrir cette vidéo";
+    s.error = has("offline") || has("not currently live") ? T("Cette chaîne n'est pas en direct") : has("does not exist") ? T("Cette chaîne n'existe pas") : has("Private") ? T("Vidéo privée")
+              : has("confirm your age") ? T("Vidéo réservée aux adultes connectés") : has("subscriber-only") ? T("Réservé aux abonnés de la chaîne") : code == -1 ? T("yt-dlp introuvable (mod radio)")
+              : has("getaddrinfo") || has("timed out") ? T("Pas de connexion internet") : has("not a bot") ? T("YouTube demande une vérification : attends quelques minutes") : T("Impossible d'ouvrir cette vidéo");
     if (!err.empty()) tvLog("yt-dlp : %s", err.substr(0, 260).c_str());
     return false;
 }
@@ -527,20 +611,26 @@ struct Tool {
     int quality = 0;
     ULONGLONG born = 0;
 };
-constexpr int kWarm = 2;
+static std::atomic<int> g_warmN{1};  // un seul au repos, trois quand l'appli sert
 static std::mutex g_wm;
 static std::vector<Tool> g_warm;
 static std::atomic<bool> g_keepWarm{false};
 static std::atomic<int> g_warmQ{480};
 static std::atomic<int> g_waiting{0};  // quelqu'un a cliqué et attend : tout le reste passe après
+// YouTube fait résoudre un petit calcul en JavaScript. vicetv-js (outil/js.cpp) prend la place de deno, cent fois plus gros.
+static std::wstring jsArgs() {
+    const std::wstring q = g_paths.tools + L"\\vicetv-js.exe";
+    static const bool has = GetFileAttributesW(q.c_str()) != INVALID_FILE_ATTRIBUTES;
+    return has ? L" --no-js-runtimes --js-runtimes " + quoteArg(L"deno:" + q) : L"";
+}
 static std::wstring toolCmd(int q) {
     const std::wstring h = std::to_wstring(q);
     // H.264 d'abord : toutes les cartes le décodent sans effort
-    const std::wstring f = L"bv*[height<=" + h + L"][vcodec^=avc1][fps<=30]+ba[ext=m4a]/b[height<=" + h + L"]/bv*[height<=" + h + L"]+ba/bv*+ba/b";
-    return quoteArg(g_paths.ytdlp) + L" --ignore-config --no-playlist --no-warnings --no-quiet --no-progress --encoding utf-8 --socket-timeout 10 --extractor-retries 1 --cache-dir " +
+    const std::wstring f = L"bv*[height<=" + h + L"][vcodec^=avc1][fps<=30]+ba[ext=m4a]/b[height<=" + h + L"]/bv*[height<=" + h + L"][vcodec^=vp9]+ba/bv*[height<=" + h + L"]+ba/bv*+ba/b";
+    return quoteArg(ytdlpPath()) + L" --ignore-config" + jsArgs() + L" --no-playlist --no-warnings --no-quiet --no-progress --encoding utf-8 --socket-timeout 10 --extractor-retries 1 --cache-dir " +
            quoteArg(g_paths.dir + L"\\cache\\yt") + L" --extractor-args " + quoteArg(L"youtube:skip=translated_subs") + L" -f " + quoteArg(f) +
            L" --print " + quoteArg(L"T|%(title)s") + L" --print " + quoteArg(L"C|%(uploader)s") + L" --print " + quoteArg(L"L|%(is_live)s") + L" --print " + quoteArg(L"D|%(duration)s") +
-           L" --print " + quoteArg(L"A|%(http_headers.User-Agent)s") + L" --print " + quoteArg(L"U|\n%(urls)s") + L" -a -";
+           L" --print " + quoteArg(L"W|%(available_at)s %(requested_formats.:.available_at)s") + L" --print " + quoteArg(L"A|%(http_headers.User-Agent)s") + L" --print " + quoteArg(L"U|\n%(urls)s") + L" -a -";
 }
 static void closeTool(Tool& t, bool kill) {
     if (t.proc && kill) killTree(t.proc);
@@ -575,6 +665,7 @@ static void closeLater(Tool t) {  // fermer un programme prend du temps : pas pe
 }
 static void warmThread() {
     bool ff = false;
+    ULONGLONG deno = 0;
     for (;;) {
         Sleep(150);
         const bool on = g_keepWarm;
@@ -586,14 +677,14 @@ static void warmThread() {
             std::lock_guard<std::mutex> l(g_wm);
             for (size_t i = 0; i < g_warm.size();) {
                 Tool& t = g_warm[i];
-                if (!on || t.quality != q || have >= kWarm || WaitForSingleObject(t.proc, 0) == WAIT_OBJECT_0) bad.push_back(t), g_warm.erase(g_warm.begin() + i);
+                if (!on || t.quality != q || have >= g_warmN || WaitForSingleObject(t.proc, 0) == WAIT_OBJECT_0) bad.push_back(t), g_warm.erase(g_warm.begin() + i);
                 else busy |= !warmReady(t) && GetTickCount64() - t.born < 15000, have++, i++;
             }
         }
         for (Tool& t : bad) closeTool(t, true);
-        if (!on) { ff = false; continue; }
+        if (!on) { ff = false; Sleep(350); continue; }
         if (busy || g_waiting) continue;  // un à la fois, et jamais pendant qu'une vidéo s'ouvre
-        if (have < kWarm) {
+        if (have < g_warmN) {
             Tool t;
             if (!startTool(t, q)) { Sleep(5000); continue; }
             std::lock_guard<std::mutex> l(g_wm);
@@ -602,13 +693,17 @@ static void warmThread() {
             ff = true;
             std::string o;
             runCapture(quoteArg(g_paths.ffmpeg) + L" -hide_banner -version", o, 10000, nullptr);
+        } else if (g_warmN > 1 && GetTickCount64() - deno > 300000 && jsArgs().empty()) {  // pareil pour deno, dont yt-dlp a parfois besoin
+            deno = GetTickCount64() + 1;
+            std::string o;
+            runCapture(quoteArg(g_paths.tools + L"\\deno.exe") + L" eval 0", o, 10000, nullptr);
         }
     }
 }
-void resolverWarm(bool on, int q) {
-    g_keepWarm = on, g_warmQ = q;
+void resolverWarm(int n, int q) {  // N : combien de yt-dlp prêts à répondre. Zéro quand personne ne regarde : le jeu garde tout son PC
+    g_warmN = std::max(n, 1), g_warmQ = q, g_keepWarm = n > 0;
     static bool started = false;
-    if (on && !started) started = true, std::thread(warmThread).detach();
+    if (n > 0 && !started) started = true, std::thread(warmThread).detach();
 }
 static bool byTools(const std::string& url, int q, Stream& s, const std::function<bool(bool)>& cancelled, const std::function<bool()>& urgent) {
     // aucun outil prêt : un court instant pour voir si le choix tient, un démarrage coûte cher
@@ -618,7 +713,7 @@ static bool byTools(const std::string& url, int q, Stream& s, const std::functio
     }
     Tool t;
     const ULONGLONG t0 = GetTickCount64();
-    if (!takeTool(t, q)) return s.error = "yt-dlp introuvable (mod radio)", false;
+    if (!takeTool(t, q)) return s.error = T("yt-dlp introuvable (mod radio)"), false;
     const ULONGLONG age = t0 > t.born ? t0 - t.born : 0;
     bool ready = warmReady(t), raised = false, ok = false;
     ULONGLONG readyAt = t0, seen = 0;
@@ -663,7 +758,16 @@ static bool byTools(const std::string& url, int q, Stream& s, const std::functio
         break;
     }
     closeLater(t);
-    if (!ok && s.error.empty()) s.error = "Impossible d'ouvrir cette vidéo";
+    const std::wstring last = g_paths.dir + L"\\cache\\js\\dernier.txt";
+    WIN32_FILE_ATTRIBUTE_DATA fa{};
+    FILETIME nowF{};
+    GetSystemTimeAsFileTime(&nowF);
+    auto t64 = [](const FILETIME& f) { return uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime; };
+    if (ok && GetFileAttributesExW(last.c_str(), GetFileExInfoStandard, &fa) && t64(nowF) - t64(fa.ftLastWriteTime) < (GetTickCount64() - t0 + 500) * 10000) {
+        char b[120] = "";
+        if (FILE* f = _wfopen(last.c_str(), L"rb")) b[fread(b, 1, sizeof(b) - 1, f)] = 0, fclose(f), tvLog("calcul de YouTube : %s", b);
+    }
+    if (!ok && s.error.empty()) s.error = T("Impossible d'ouvrir cette vidéo");
     return ok;
 }
 
@@ -688,19 +792,19 @@ static std::string refusal(const std::string& m, const char* subs) {  // Twitch 
     const std::string e = J::parse(m)[0]["error_code"].str();
     if (e.empty()) return "";
     tvLog("twitch refuse : %s", e.c_str());
-    return e.find("geo") != std::string::npos ? "Pas autorisé dans ce pays" : e.find("entitlement") != std::string::npos || e.find("restricted") != std::string::npos ? subs : "Twitch refuse cette lecture";
+    return e.find("geo") != std::string::npos ? T("Pas autorisé dans ce pays") : e.find("entitlement") != std::string::npos || e.find("restricted") != std::string::npos ? subs : T("Twitch refuse cette lecture");
 }
 static bool byTwitch(const std::string& login, int q, Stream& s) {
     J d = gql("{\"query\":\"query{user(login:\\\"" + login + "\\\"){id displayName stream{title}} streamPlaybackAccessToken(channelName:\\\"" + login + "\\\"," SITE "){value signature}}\"}");
     if (!d) return false;
-    if (d["user"].t != J::Obj) return s.error = "Cette chaîne n'existe pas", false;
-    if (d["user"]["stream"].t != J::Obj) return s.error = "Cette chaîne n'est pas en direct", false;
+    if (d["user"].t != J::Obj) return s.error = T("Cette chaîne n'existe pas"), false;
+    if (d["user"]["stream"].t != J::Obj) return s.error = T("Cette chaîne n'est pas en direct"), false;
     const std::string tok = d["streamPlaybackAccessToken"]["value"].str(), sig = d["streamPlaybackAccessToken"]["signature"].str();
     std::string m;
     if (tok.empty()) return false;
     if (http("https://usher.ttvnw.net/api/channel/hls/" + login + ".m3u8?allow_source=true&fast_bread=true&p=" + std::to_string(GetTickCount64() % 9999999) +
              "&player_backend=mediaplayer&playlist_include_framerate=true&supported_codecs=h264&sig=" + sig + "&token=" + urlEnc(tok), "", {}, m) != 200)
-        return s.error = refusal(m, "Ce direct est réservé aux abonnés"), false;
+        return s.error = refusal(m, T("Ce direct est réservé aux abonnés")), false;
     s.v = bestLine(m, q);
     if (s.v.empty()) return false;
     s.live = true, s.title = clean(d["user"]["stream"]["title"].str()), s.channel = d["user"]["displayName"].str(), s.at = GetTickCount64();
@@ -708,23 +812,23 @@ static bool byTwitch(const std::string& login, int q, Stream& s) {
 }
 static bool byVod(const std::string& id, int q, Stream& s) {
     J d = gql("{\"query\":\"query{video(id:\\\"" + id + "\\\"){title lengthSeconds owner{displayName}} videoPlaybackAccessToken(id:\\\"" + id + "\\\"," SITE "){value signature}}\"}");
-    if (!d) return s.error = "Twitch ne répond pas", false;
-    if (d["video"].t != J::Obj) return s.error = "Cette rediffusion n'existe plus", false;
+    if (!d) return s.error = T("Twitch ne répond pas"), false;
+    if (d["video"].t != J::Obj) return s.error = T("Cette rediffusion n'existe plus"), false;
     std::string m;
     if (http("https://usher.ttvnw.net/vod/" + id + ".m3u8?allow_source=true&player_backend=mediaplayer&playlist_include_framerate=true&supported_codecs=h264&sig=" +
              d["videoPlaybackAccessToken"]["signature"].str() + "&token=" + urlEnc(d["videoPlaybackAccessToken"]["value"].str()), "", {}, m) != 200) {
-        s.error = refusal(m, "Rediffusion réservée aux abonnés");
-        if (s.error.empty()) s.error = "Twitch ne répond pas";
+        s.error = refusal(m, T("Rediffusion réservée aux abonnés"));
+        if (s.error.empty()) s.error = T("Twitch ne répond pas");
         return false;
     }
     s.v = bestLine(m, q);
-    if (s.v.empty()) return s.error = "Impossible d'ouvrir cette rediffusion", false;
+    if (s.v.empty()) return s.error = T("Impossible d'ouvrir cette rediffusion"), false;
     s.title = clean(d["video"]["title"].str()), s.channel = d["video"]["owner"]["displayName"].str(), s.duration = d["video"]["lengthSeconds"].n, s.at = GetTickCount64();
     return true;
 }
 static bool byClip(const std::string& slug, int q, Stream& s) {
     J d = gql("{\"query\":\"query{clip(slug:\\\"" + slug + "\\\"){title durationSeconds broadcaster{displayName} playbackAccessToken(" SITE "){value signature} videoQualities{quality sourceURL}}}\"}");
-    if (!d) return s.error = "Twitch ne répond pas", false;
+    if (!d) return s.error = T("Twitch ne répond pas"), false;
     const J& c = d["clip"];
     int best = -1, low = 100000;
     std::string bu, lu;
@@ -734,7 +838,7 @@ static bool byClip(const std::string& slug, int q, Stream& s) {
         if (h < low) low = h, lu = v["sourceURL"].str();
     }
     if (bu.empty()) bu = lu;
-    if (bu.empty()) return s.error = "Ce clip n'existe plus", false;
+    if (bu.empty()) return s.error = T("Ce clip n'existe plus"), false;
     s.v = bu + "?sig=" + c["playbackAccessToken"]["signature"].str() + "&token=" + urlEnc(c["playbackAccessToken"]["value"].str());
     s.title = clean(c["title"].str()), s.channel = c["broadcaster"]["displayName"].str(), s.duration = c["durationSeconds"].n, s.at = GetTickCount64();
     return true;
@@ -908,7 +1012,7 @@ static WantP begin(const Vid& v, int q, bool ahead) {  // g_rm est pris
 bool resolveStream(const Vid& v0, int q, Stream& s, const std::atomic<bool>* cancel) {
     const ULONGLONG t0 = GetTickCount64();
     const Vid v = seen(v0);
-    if (v.kind == 3 || v.kind == 4 ? !goodId(v.id) : v.kind == 1 ? !goodChannel(v.id) : v.kind == 0 ? !goodVideo(v.id) : !goodLink(v.id)) return s.error = "Adresse invalide", false;
+    if (v.kind == 3 || v.kind == 4 ? !goodId(v.id) : v.kind == 1 ? !goodChannel(v.id) : v.kind == 0 ? !goodVideo(v.id) : !goodLink(v.id)) return s.error = T("Adresse invalide"), false;
     std::unique_lock<std::mutex> l(g_rm);
     if (Known* k = known(v, q)) {
         k->used = time(nullptr);
@@ -946,6 +1050,22 @@ void resolveAhead(const Vid& v0, int q) {
     auto f = g_failed.find(key);
     if (f != g_failed.end() && now - f->second < 300000) return;
     // yt-dlp : une seule préparation à la fois, si on s'arrête vraiment sur la vidéo, et si YouTube est d'accord
-    if ((v.kind == 0 || v.kind == 2) && (now - since < 450 || now < g_calm)) return;
+    if ((v.kind == 0 || v.kind == 2) && (now - since < 350 || now < g_calm)) return;
     if (g_ahead < 1) begin(v, q, true);
+}
+void resolvePrepare(const Vid& v0, int q) {  // le lecteur de YouTube change souvent : on prépare le nouveau au chargement, pas quand le joueur attend sa vidéo
+    std::thread([v0, q] {
+        Sleep(12000);
+        WIN32_FILE_ATTRIBUTE_DATA fa{};
+        FILETIME n{};
+        GetSystemTimeAsFileTime(&n);
+        auto t64 = [](const FILETIME& f) { return uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime; };
+        if (jsArgs().empty() || (GetFileAttributesExW((g_paths.dir + L"\\cache\\js\\dernier.txt").c_str(), GetFileExInfoStandard, &fa) && t64(n) - t64(fa.ftLastWriteTime) < 6 * 36000000000ull)) return;
+        std::lock_guard<std::mutex> l(g_rm);
+        Vid v = v0;
+        if (v.kind != 0 || !goodVideo(v.id) || known(v, q)) v = Vid{}, v.id = "jNQXAC9IVRw";  // la toute première vidéo de YouTube
+        if (g_waiting || g_ahead > 0 || GetTickCount64() < g_calm || known(v, q)) return;
+        tvLog("préparation du lecteur YouTube");
+        begin(v, q, true);
+    }).detach();
 }

@@ -1,4 +1,5 @@
 #include "player.h"
+#include "lang.h"
 #include "net.h"
 #include <tlhelp32.h>
 #include <algorithm>
@@ -41,6 +42,13 @@ void tvLog(const char* fmt, ...) {
     fclose(f);
 }
 
+static bool there(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+static std::atomic<int> g_yt{0};  // 1 dépliée, 2 d'un seul bloc
+std::wstring ytdlpPath() {
+    const std::wstring quick = g_paths.tools + L"\\yt-dlp\\yt-dlp.exe";
+    if (!g_yt) g_yt = there(quick) ? 1 : 2;
+    return g_yt == 1 ? quick : g_paths.ytdlp;
+}
 // Tout ce qu'on lance meurt avec le jeu.
 static HANDLE job() {
     static HANDLE j = [] {
@@ -65,7 +73,7 @@ std::wstring quoteArg(const std::wstring& a) {  // les règles de CommandLineToA
     o.append(bs * 2, L'\\');
     return o + L"\"";
 }
-// L'environnement du jeu avec le dossier des outils en tête de PATH (yt-dlp y cherche deno).
+// L'environnement du jeu avec le dossier des outils en tête de PATH (yt-dlp y cherche ses outils).
 static std::wstring childEnv() {
     std::wstring o, path;
     wchar_t* e = GetEnvironmentStringsW();
@@ -135,7 +143,7 @@ void killTree(HANDLE proc) {
     e.dwSize = sizeof(e);
     if (s != INVALID_HANDLE_VALUE) {
         for (BOOL k = Process32FirstW(s, &e); k; k = Process32NextW(s, &e))
-            if (e.th32ParentProcessID == id && id)
+            if (e.th32ParentProcessID == id && id && _wcsicmp(e.szExeFile, L"vicetv-js.exe") != 0)  // lui finit son calcul, quelques secondes : il servira à la vidéo suivante
                 if (HANDLE h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID)) {
                     // Windows réutilise les numéros : un vrai enfant est né après son parent
                     if (mine && bornAt(h) >= mine) killTree(h);
@@ -151,7 +159,7 @@ static void raise(DWORD id, int depth) {
     e.dwSize = sizeof(e);
     if (s == INVALID_HANDLE_VALUE) return;
     for (BOOL k = Process32FirstW(s, &e); k; k = Process32NextW(s, &e))
-        if (e.th32ParentProcessID == id && _wcsicmp(e.szExeFile, L"yt-dlp.exe") == 0)
+        if (e.th32ParentProcessID == id && id && _wcsicmp(e.szExeFile, L"yt-dlp.exe") == 0)
             if (HANDLE h = OpenProcess(PROCESS_SET_INFORMATION, FALSE, e.th32ProcessID)) {
                 SetPriorityClass(h, NORMAL_PRIORITY_CLASS);
                 CloseHandle(h);
@@ -194,6 +202,31 @@ int runCapture(const std::wstring& cmd, std::string& out, DWORD timeoutMs, const
     return (int)code;
 }
 
+// yt-dlp.exe d'un seul bloc se déplie à chaque lancement (3 ou 4 s, antivirus compris). Déplié une fois pour toutes, non.
+void ytdlpUnpack() {
+    const std::wstring zip = g_paths.tools + L"\\yt-dlp.zip", dir = g_paths.tools + L"\\yt-dlp", tmp = dir + L".neuf";
+    if (!there(zip)) return;
+    std::thread([zip, dir, tmp] {
+        const ULONGLONG t0 = GetTickCount64();
+        wchar_t sys[MAX_PATH] = L"";
+        GetSystemDirectoryW(sys, MAX_PATH);
+        const std::wstring old = dir + L".vieux";
+        std::string o;
+        auto erase = [&](const std::wstring& d) { if (there(d)) runCapture(quoteArg(std::wstring(sys) + L"\\cmd.exe") + L" /d /c rd /s /q " + quoteArg(d), o, 30000, nullptr); };
+        erase(tmp), erase(old), o.clear();
+        CreateDirectoryW(tmp.c_str(), nullptr);
+        const int code = runCapture(quoteArg(std::wstring(sys) + L"\\tar.exe") + L" -xf " + quoteArg(zip) + L" -C " + quoteArg(tmp), o, 120000, nullptr);
+        if (code == 0 && there(tmp + L"\\yt-dlp.exe") && there(tmp + L"\\_internal")) {
+            if (there(dir)) MoveFileW(dir.c_str(), old.c_str());
+            if (MoveFileW(tmp.c_str(), dir.c_str())) {
+                DeleteFileW(zip.c_str()), g_yt = 1, erase(old);
+                tvLog("yt-dlp déplié en %.1f s : il démarrera plus vite", (GetTickCount64() - t0) / 1000.0);
+                return;
+            }
+        }
+        tvLog("yt-dlp n'a pas pu être déplié (%d) %s", code, o.substr(0, 200).c_str());
+    }).detach();
+}
 static std::atomic<bool> g_noHw{false};
 
 // ---- Une lecture : ses fils, ses tuyaux, sa carte son
@@ -205,6 +238,7 @@ struct Player::Run {
     std::atomic<bool> end{false};   // fin de cet essai
     std::atomic<bool> videoDone{false}, audioDone{false};
     bool fromCache = false, hw = true, again = false;
+    int refused = 0;
     std::mutex mx;
     std::condition_variable cv;
     std::deque<FrameP> frames, spare;
@@ -221,7 +255,7 @@ void Player::play(const Vid& v, int quality, double from) {
         std::lock_guard<std::mutex> k(m_mx);
         m_vid = std::make_shared<Vid>(v), m_title.clear(), m_channel.clear(), m_error.clear(), m_now.reset();
     }
-    m_quality = quality, m_live = false, m_duration = 0, m_paused = false, m_clickAt = GetTickCount64();
+    m_quality = quality, m_live = false, m_duration = 0, m_paused = false, m_clickAt = GetTickCount64(), m_readyAt = 0;
     begin(from, false, 0);
 }
 void Player::drop(PS next) {  // l'ancienne lecture finit seule, sans bloquer le jeu ; elle ne touche plus à rien
@@ -278,6 +312,16 @@ void Player::fail(Run& r, const std::string& why) {
     tvLog("erreur : %s", why.c_str());
 }
 
+bool Player::patient(Run& r, ULONGLONG ms) {
+    const ULONGLONG to = GetTickCount64() + ms;
+    {
+        std::lock_guard<std::mutex> l(m_mx);
+        if (r.stop) return false;
+        m_readyAt = to;
+    }
+    while (!r.stop && GetTickCount64() < to) Sleep(20);
+    return !r.stop;
+}
 bool Player::resolve(Run& r, int quality) {
     Vid v;
     {
@@ -287,8 +331,17 @@ bool Player::resolve(Run& r, int quality) {
     }
     Stream s;
     if (!resolveStream(v, quality, s, &r.stop)) {
-        fail(r, s.error.empty() ? "Impossible d'ouvrir cette vidéo" : s.error);
+        fail(r, s.error.empty() ? T("Impossible d'ouvrir cette vidéo") : s.error);
         return false;
+    }
+    if (s.ready) {
+        FILETIME f;
+        GetSystemTimeAsFileTime(&f);
+        const long long now = (long long)((uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) / 10000 - 11644473600000ull), left = s.ready * 1000 + 300 - now;
+        if (left > 0) {
+            tvLog("YouTube fait patienter %.1f s (pub au début)", left / 1000.0);
+            if (!patient(r, (ULONGLONG)left)) return false;
+        }
     }
     std::lock_guard<std::mutex> l(m_mx);
     if (r.stop) return false;
@@ -361,7 +414,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     static std::atomic<int> serial{0};
     const std::wstring base = L"\\\\.\\pipe\\vicetv-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++serial);
     PipeIn vp, ap;
-    if (!vp.create(base + L"-v", 1 << 20) || !ap.create(base + L"-a", 1 << 17)) return fail(*r, "Erreur Windows (tuyau)");
+    if (!vp.create(base + L"-v", 1 << 20) || !ap.create(base + L"-a", 1 << 17)) return fail(*r, T("Erreur Windows (tuyau)"));
     const bool hw = r->hw && !g_noHw;
     std::wstring v, a, ua;
     {
@@ -390,7 +443,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     PROCESS_INFORMATION pi{};
     bool ok = launch(cmd, err, err, pi);
     CloseHandle(err);
-    if (!ok) return fail(*r, "ffmpeg introuvable (mod radio)");
+    if (!ok) return fail(*r, T("ffmpeg introuvable (mod radio)"));
     r->ff = pi.hProcess;
     const ULONGLONG t0 = GetTickCount64();
 
@@ -475,7 +528,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
             have = r->have(), nf = r->frames.size();
         }
         if (!started) {
-            if ((have >= size_t(kBlock) * 2 * 8 || r->audioDone) && (nf >= 3 || r->videoDone) && (nf || have)) {
+            if ((have >= size_t(kBlock) * 2 * 5 || r->audioDone) && (nf >= 2 || r->videoDone) && (nf || have)) {
                 started = true, moved = now;
                 if (!hw && r->hw == false) g_noHw = true;  // il marche là où la carte graphique refusait
                 if (!put(*r, PS::Playing)) break;
@@ -546,6 +599,10 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
             }
             const bool over = r->videoDone && r->frames.empty() && (r->audioDone && !r->have());
             l.unlock();
+#ifdef TESTFREEZE
+            static ULONGLONG t0 = now;
+            if (now - t0 > 12000 && now - t0 < 18000) f = nullptr;
+#endif
             if (f || p || !started || r->videoDone) lastShown = now;
             if (f) {
                 shown++;
@@ -627,11 +684,17 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
         if (r->stop) return;
         cur = *m_vid;
     }
+    if (cur.kind == 0 && why.find("403") != std::string::npos && r->refused < 2) {  // trop tôt pour YouTube : la même adresse, un peu plus tard
+        const ULONGLONG ms = r->refused++ ? 4000 : 2500;
+        tvLog("YouTube refuse encore : nouvel essai dans %.1f s", ms / 1000.0);
+        if (!put(*r, PS::Resolving) || !patient(*r, ms)) return;
+        return main(r, from, true, quality);
+    }
     resolveForget(cur, quality);
     if ((r->fromCache || resolved) && !r->again) {  // l'adresse avait servi ou attendu : on en demande une neuve, une fois
         r->again = true;
         tvLog("adresse périmée ? on en demande une neuve");
         return main(r, from, false, quality);
     }
-    fail(*r, "La vidéo ne démarre pas");
+    fail(*r, T("La vidéo ne démarre pas"));
 }

@@ -1,6 +1,8 @@
 // ViceTV 2 : YouTube et Twitch sur le téléphone et la télé du jeu (plugin ViceHook).
 #include "screen.h"
 #include <algorithm>
+#include <random>
+#include <shellapi.h>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -12,14 +14,17 @@
 #include "natives.h"
 #include "net.h"
 #include "phone.h"
+#include "lang.h"
 #include "tvscreen.h"
 #include "tvwatch.h"
 
 HMODULE g_mod;
 static Player* g_player;  // jamais détruit : ses fils peuvent finir après nous
 
+constexpr const char* kVersion = "3.0";
+
 // ---- Réglages et fichiers
-struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; std::string keyName = "F5"; } g_set;
+struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; bool langSet = false, chain = true; std::string keyName = "F5"; } g_set;
 static std::vector<Vid> g_fav;
 static std::vector<Tv> g_tvs;
 static std::vector<std::string> g_history;
@@ -61,37 +66,41 @@ static bool setKey(const std::string& v) {
     return true;
 }
 static void saveSettings() {
-    char b[700];
+    char b[900];
     snprintf(b, sizeof(b),
-             "; ViceTV\r\n; qualite : 360, 480, 720 ou 1080\r\nqualite=%d\r\nvolume=%d\r\n"
-             "; touche qui ouvre l'appli : une lettre, ou F1 a F12\r\ntouche_rapide=%s\r\n; si l'image de la tele glisse quand tu tournes la camera : 0, 1, 2 ou 3\r\nretard=%d\r\n; l'image dans l'ecran meme de la tele : 1, ou dessinee par-dessus : 0\r\nintegre=%d\r\nlumiere=%d\r\n",
-             g_set.quality, g_set.volume, g_set.keyName.c_str(), g_set.delay, g_set.inside, g_set.light);
+             "; ViceTV\r\n; langue / language : fr, en\r\nlangue=%s\r\n; qualite : 360, 480, 720 ou 1080\r\nqualite=%d\r\nvolume=%d\r\n"
+             "; touche qui ouvre l'appli : une lettre, ou F1 a F12\r\ntouche_rapide=%s\r\n; si l'image de la tele glisse quand tu tournes la camera : 0, 1, 2 ou 3\r\nretard=%d\r\n; l'image dans l'ecran meme de la tele : 1, ou dessinee par-dessus : 0\r\nintegre=%d\r\nlumiere=%d\r\n; enchainer les videos / autoplay : 0, 1\r\nenchainer=%d\r\n",
+             g_lang ? "en" : "fr", g_set.quality, g_set.volume, g_set.keyName.c_str(), g_set.delay, g_set.inside, g_set.light, g_set.chain);
     writeAll(g_paths.dir + L"\\ViceTV.ini", b);
 }
 static void loadSettings() {
+    g_lang = langOfWindows();
     for (const std::string& raw : split(readAll(g_paths.dir + L"\\ViceTV.ini"), "\n")) {
         std::string l = trim(raw);
         size_t e = l.find('=');
         if (l.empty() || l[0] == ';' || e == std::string::npos) continue;
         std::string k = trim(l.substr(0, e)), v = trim(l.substr(e + 1));
         int n = atoi(v.c_str());
-        if (k == "qualite") g_set.quality = n <= 360 ? 360 : n <= 480 ? 480 : n <= 720 ? 720 : 1080;
+        if (k == "langue" || k == "language") g_lang = v.rfind("fr", 0) != 0, g_set.langSet = true;
+        else if (k == "qualite") g_set.quality = n <= 360 ? 360 : n <= 480 ? 480 : n <= 720 ? 720 : 1080;
         else if (k == "volume") g_set.volume = std::clamp(n, 0, 100);
         else if (k == "retard") g_set.delay = std::clamp(n, 0, 3);
         else if (k == "integre") g_set.inside = n != 0;
         else if (k == "lumiere") g_set.light = std::clamp(n, 0, 2);
+        else if (k == "enchainer") g_set.chain = n != 0;
         else if (k == "touche_rapide") setKey(v);
     }
 }
 static void saveFav() {
-    std::string s = "T, Y, L, R ou C|identifiant|titre|chaine|vignette|chaine twitch  (T : chaine Twitch, Y : video YouTube, L : lien, R : rediffusion, C : clip)\r\n";
-    for (const Vid& i : g_fav) s += std::string(1, "YTLRC"[i.kind]) + "|" + i.id + "|" + i.title + "|" + i.channel + "|" + (i.kind == 1 ? "" : i.thumb) + "|" + i.login + "\r\n";
+    std::string s = "T, Y, L, R, C ou P|identifiant|titre|chaine|vignette|chaine twitch  (T : chaine Twitch, Y : video YouTube, L : lien, R : rediffusion, C : clip, P : playlist)\r\n";
+    for (const Vid& i : g_fav) s += std::string(1, "YTLRCP"[i.kind]) + "|" + i.id + "|" + i.title + "|" + i.channel + "|" + (i.kind == 1 ? "" : i.thumb) + "|" + i.login + "\r\n";
     writeAll(g_paths.dir + L"\\favoris.txt", s);
 }
 static bool goodId(const Vid& i) {
     if (i.kind == 0) return goodVideo(i.id);
     if (i.kind == 1) return goodChannel(i.id);
     if (i.kind == 2) return goodLink(i.id);
+    if (i.kind == 5) return goodPlaylist(i.id);
     if (i.id.empty() || i.id.size() > 120) return false;
     for (unsigned char c : i.id) if (!(isalnum(c) || (i.kind == 4 && (c == '-' || c == '_')))) return false;
     return true;
@@ -99,14 +108,46 @@ static bool goodId(const Vid& i) {
 static void loadFav() {
     for (const std::string& raw : split(readAll(g_paths.dir + L"\\favoris.txt"), "\n")) {
         auto p = split(trim(raw), "|");
-        const char* k = p[0].size() == 1 ? strchr("YTLRC", p[0][0]) : nullptr;
+        const char* k = p[0].size() == 1 ? strchr("YTLRCP", p[0][0]) : nullptr;
         if (p.size() < 2 || !k || !*k) continue;
         p.resize(6);
         Vid i;
-        i.kind = (int)std::string("YTLRC").find(p[0][0]), i.id = trim(p[1]), i.title = p[2].empty() ? p[1] : p[2], i.channel = p[3], i.thumb = p[4], i.login = trim(p[5]);
+        i.kind = (int)std::string("YTLRCP").find(p[0][0]), i.id = trim(p[1]), i.title = p[2].empty() ? p[1] : p[2], i.channel = p[3], i.thumb = p[4], i.login = trim(p[5]);
         if (i.kind == 0 && i.thumb.empty()) i.thumb = "https://i.ytimg.com/vi/" + i.id + "/mqdefault.jpg";
         if (goodId(i)) g_fav.push_back(i);
     }
+}
+// ---- Ce qu'on a regardé, et où on s'est arrêté. La plus récente d'abord.
+struct Watched { Vid v; double pos = 0, dur = 0; };  // POS : -1, regardée jusqu'au bout
+static std::vector<Watched> g_watched;
+static void saveWatched() {
+    std::string s = "; genre|identifiant|position|duree|titre|chaine|vignette|chaine twitch\r\n";
+    char b[64];
+    for (auto& w : g_watched) {
+        snprintf(b, sizeof(b), "|%.0f|%.0f|", w.pos, w.dur);
+        std::string t[4] = {w.v.title, w.v.channel, w.v.kind == 1 ? "" : w.v.thumb, w.v.login};
+        for (auto& x : t) for (char& c : x) if (c == '|' || (unsigned char)c < ' ') c = '/';
+        s += std::string(1, "YTLRCP"[w.v.kind]) + "|" + w.v.id + b + t[0] + "|" + t[1] + "|" + t[2] + "|" + t[3] + "\r\n";
+    }
+    writeAll(g_paths.dir + L"\\historique.txt", s);
+}
+static void loadWatched() {
+    for (const std::string& raw : split(readAll(g_paths.dir + L"\\historique.txt"), "\n")) {
+        auto p = split(trim(raw), "|");
+        const char* k = p[0].size() == 1 ? strchr("YTLRCP", p[0][0]) : nullptr;
+        if (p.size() < 4 || !k || !*k || g_watched.size() >= 100) continue;
+        p.resize(8);
+        Watched w;
+        w.v.kind = (int)std::string("YTLRCP").find(p[0][0]);
+        w.v.id = p[1], w.pos = atof(p[2].c_str()), w.dur = atof(p[3].c_str()), w.v.title = p[4].empty() ? p[1] : p[4], w.v.channel = p[5], w.v.thumb = p[6], w.v.login = p[7];
+        if (goodId(w.v) && w.v.kind != 5) g_watched.push_back(w);
+    }
+}
+static const Watched* watched(const Vid& v) { for (auto& w : g_watched) if (w.v.kind == v.kind && w.v.id == v.id) return &w; return nullptr; }
+// Une vraie vidéo laissée au milieu se reprend ; un clip de trois minutes repart du début.
+static double resumeAt(const Vid& v) {
+    const Watched* w = watched(v);
+    return w && v.kind != 1 && w->dur >= 480 && w->pos > 30 && w->pos < w->dur - 30 && w->pos < w->dur * 0.96 ? w->pos : 0;
 }
 static std::vector<std::string> g_seenChans;  // les chaînes Twitch ouvertes dernièrement
 static void saveChans() {
@@ -139,9 +180,10 @@ static std::map<std::string, std::shared_ptr<Feed>> g_feeds;  // fil des scripts
 constexpr const char* kVideos = "EgIQAQ%3D%3D";       // vidéos seulement
 constexpr const char* kWeek = "CAMSBAgDEAE%3D";       // les plus vues de la semaine
 struct Chip { const char *name, *query; };
-static const Chip kChips[] = {{"Musique", "clip officiel rap fr"}, {"Gaming", "gaming fr"}, {"Humour", "humour français"}, {"Foot", "résumé match foot"},
-                              {"Cinéma", "bande annonce vf"}, {"Actu", "actualité france"}, {"Auto", "essai voiture fr"}, {"Podcast", "podcast français"}};
-constexpr int kChipN = sizeof(kChips) / sizeof(kChips[0]);
+static const Chip kChips[2][8] = {{{"Musique", "clip officiel rap fr"}, {"Gaming", "gaming fr"}, {"Humour", "humour français"}, {"Foot", "résumé match foot"},
+                                   {"Cinéma", "bande annonce vf"}, {"Actu", "actualité france"}, {"Auto", "essai voiture fr"}, {"Podcast", "podcast français"}},
+                                  {{"Music", "official music video"}, {"Gaming", "gaming"}, {"Comedy", "stand up comedy"}, {"Sports", "sports highlights"},
+                                   {"Movies", "official movie trailer"}, {"News", "world news"}, {"Cars", "car review"}, {"Podcast", "podcast full episode"}}};
 static std::shared_ptr<Feed> feed(const std::string& key, ULONGLONG ttl, std::function<bool(std::vector<Vid>&, std::string&)> load) {
     auto& f = g_feeds[key];
     if (!f) f = std::make_shared<Feed>();
@@ -387,7 +429,7 @@ static void move(int dx, int dy) {
 }
 
 enum Tab { TabYt, TabTw, TabFav, TabSet };
-enum Page { Tabs, Type, Play, Chan };
+enum Page { Tabs, Type, Play, Chan, Plist };
 enum Out { OnPhone, OnTv, InCorner, OnGame, Land, Full };  // OnGame : ViceTV est une chaîne de la télé du jeu
 static Tab g_tab = TabYt;
 static Page g_page = Tabs;
@@ -415,8 +457,13 @@ static Suggest* g_sug;
 static bool g_dirty = true, g_favKey = false;
 static std::vector<Vid> g_favShown;
 static std::vector<Vid> g_queue;   // la liste d'où vient la vidéo, pour « à suivre »
-struct Crumb { Page page; uint32_t fid; float scroll; std::string login; };
+struct Crumb { Page page; uint32_t fid; float scroll; std::string login; Vid plist; };
 static std::vector<Crumb> g_trail;  // par où on est passé
+static Vid g_plist;                 // la playlist ouverte
+static std::string g_plistAt;      // la vidéo à y montrer d'abord
+static int g_favChip = 0, g_ytKind = 0;
+static double g_resumed = 0;       // la lecture a repris là, et non au début
+static ULONGLONG g_nextAt = 0;     // la suivante part à ce moment
 static std::string g_login;        // la chaîne Twitch ouverte
 static int g_chanTab = -1, g_twChip = 0;
 static bool g_tvOn = false;        // ViceTV est à l'antenne sur une télé du jeu
@@ -428,6 +475,7 @@ static bool g_ecranAgain = false;
 static GameTv g_gtv;               // cette télé, telle que le jeu la connaît
 struct Adj { float s = 1, sy = 1, dx = 0, dy = 0; };
 static std::map<uint64_t, Adj> g_adj;  // un réglage par modèle de télé
+static bool g_remote = false;      // ViceTV passe à la télé, et le téléphone la commande
 static bool g_tvFull = false;      // la télé du jeu, agrandie à tout l'écran
 static ULONGLONG g_wideAt = 0;     // le téléphone se couche depuis
 static ULONGLONG g_ctlAt = 0;      // les boutons du lecteur sont affichés depuis
@@ -437,11 +485,11 @@ static void moved() { g_auto = false; }
 static void note(const std::string& s, int ms = 3500) { g_note = s, g_noteEnd = GetTickCount64() + ms; }
 static bool isFav(const Vid& v) { for (const Vid& i : g_fav) if (i.kind == v.kind && i.id == v.id) return true; return false; }
 static void toggleFav(Vid v) {
-    if (isFav(v)) g_fav.erase(std::remove_if(g_fav.begin(), g_fav.end(), [&](const Vid& i) { return i.kind == v.kind && i.id == v.id; }), g_fav.end()), note("Retiré des favoris");
+    if (isFav(v)) g_fav.erase(std::remove_if(g_fav.begin(), g_fav.end(), [&](const Vid& i) { return i.kind == v.kind && i.id == v.id; }), g_fav.end()), note(T("Retiré des favoris"));
     else {
         if (v.kind == 1) v.title = v.channel.empty() ? v.id : v.channel;
         for (std::string* s : {&v.title, &v.channel}) for (char& c : *s) if (c == '|') c = '/';
-        g_fav.push_back(v), note("Ajouté aux favoris");
+        g_fav.push_back(v), note(T("Ajouté aux favoris"));
     }
     saveFav();
 }
@@ -485,7 +533,7 @@ static void hush() {
     }
 }
 static void go(Page p, uint32_t focus = 0) {
-    if (p != g_page || p == Chan) g_trail.push_back({g_page, g_fid, g_scrollTo, g_login});
+    if (p != g_page || p == Chan || p == Plist) g_trail.push_back({g_page, g_fid, g_scrollTo, g_login, g_plist});
     if (g_trail.size() > 12) g_trail.erase(g_trail.begin());
     g_page = p, g_fid = 0, g_wantId = focus, g_auto = true, g_scroll = g_scrollTo = 0, g_ctlAt = GetTickCount64();
 }
@@ -493,7 +541,7 @@ static bool goBack() {
     if (g_trail.empty()) return false;
     const Crumb c = g_trail.back();
     g_trail.pop_back();
-    g_page = c.page, g_wantId = c.fid, g_fid = 0, g_login = c.login, g_scroll = g_scrollTo = c.scroll, g_auto = true;
+    g_page = c.page, g_wantId = c.fid, g_fid = 0, g_login = c.login, g_plist = c.plist, g_scroll = g_scrollTo = c.scroll, g_auto = true;
     return true;
 }
 static void tabTo(Tab t) { g_tab = t, g_page = Tabs, g_trail.clear(), g_scroll = g_scrollTo = 0, g_fid = 0, g_wantId = 0, g_auto = true; }
@@ -506,10 +554,11 @@ static void seenChan(const std::string& login) {  // elle existe : on s'en souvi
 }
 static void openChan(std::string login) {
     for (char& c : login) c = (char)tolower((unsigned char)c);
-    if (!goodChannel(login)) return note("Nom de chaîne invalide");
+    if (!goodChannel(login)) return note(T("Nom de chaîne invalide"));
     go(Chan);
     g_login = login, g_chanTab = -1;
 }
+static void openList(const Vid& v, const std::string& at = "") { go(Plist), g_plist = v, g_plistAt = at; }
 static void sideTab(int d) { if (g_page == Tabs) tabTo((Tab)((g_tab + d + 4) % 4)); }
 static void openApp(bool on) {
     if (on && !g_on) g_openedAt = GetTickCount64();
@@ -517,9 +566,16 @@ static void openApp(bool on) {
     own(on || g_place || g_focus);
 }
 static void stopAll();
+static void leaveTv(bool keep = false);
 // Fermer l'appli arrête ce qui passait sur le téléphone : plus de son sans image. Sur la télé ou dans le coin, ça continue.
 static bool wide() { return (g_outTo == Land || g_outTo == Full) && g_player->state() != PS::Idle; }
 static void closeApp() {
+    if (g_remote) {  // le téléphone est rangé : la télé continue, sinon elle n'a plus rien à montrer
+        g_remote = false, openApp(false);
+        if (g_player->state() == PS::Idle) leaveTv();
+        else if (g_page != Play) go(Play, 5000);
+        return;
+    }
     openApp(false);
     if (g_outTo == Full) g_outTo = OnPhone;
     if (g_outTo == OnPhone && g_player->state() != PS::Idle) stopAll(), tabTo(g_tab);
@@ -537,7 +593,7 @@ static void focusTv() {
     const float fov = 40, d = std::max(0.7f, (t.h / 2) / tanf(fov / 2 * 3.14159265f / 180) / 0.86f);
     const V3 rot{asinf(std::clamp(-t.n.z, -1.f, 1.f)), 0, atan2f(t.n.x, -t.n.y)};  // en radians aussi
     g_cam = CAM::CREATE_CAMERA_WITH_PARAMS(joaat("DEFAULT_SCRIPTED_CAMERA"), gv(t.c + t.n * d), gv(rot), fov, TRUE, 2);
-    if (!g_cam) return note("La caméra n'a pas pu être créée");
+    if (!g_cam) return note(T("La caméra n'a pas pu être créée"));
     CAM::RENDER_SCRIPT_CAMS(TRUE, FALSE, 0, TRUE, FALSE, 0);
     g_focus = true, g_on = false;
     own(true);
@@ -547,6 +603,21 @@ static void startPlace() {
     g_place = true, g_on = false, g_aimScale = 1, g_aimDx = g_aimDy = 0;
     own(true);
 }
+static void remote() {  // l'appli ouverte sur le téléphone pendant que ViceTV est à la télé
+    g_remote = true, g_tvFull = false;
+    openApp(true);
+    if (g_player->state() != PS::Idle && g_page != Play) go(Play, 5000);
+    else if (g_player->state() == PS::Idle && g_page == Play) tabTo(g_tab);
+    g_dirty = true;
+}
+static bool tvNearby(GameTv& tv);
+static void enterTv(const GameTv& tv);
+static void toTv() {  // la vidéo passe du téléphone à la télé la plus proche, sans recommencer
+    GameTv tv;
+    if (!tvNearby(tv)) return note(T("Approche-toi d'une télé"));
+    enterTv(tv);
+    if (g_tvOn && g_phoneUp) remote();
+}
 static void setOut(Out o) {
     if (o == g_outTo && o != OnTv) return;
     unfocus();
@@ -554,11 +625,11 @@ static void setOut(Out o) {
     if (o == Land || o == Full) {
         g_wideAt = g_ctlAt = GetTickCount64(), g_fid = 0, g_wantId = 5000, g_auto = true;
         static bool told = false;
-        if (o == Full && g_set.quality < 720 && !told) told = true, note("Plus net en 720p ou 1080p : Réglages, Qualité", 5000);
+        if (o == Full && g_set.quality < 720 && !told) told = true, note(T("Plus net en 720p ou 1080p : Réglages, Qualité"), 5000);
     }
     if (o == OnPhone) g_fid = 0, g_wantId = 5000;
     static bool hinted = false;
-    if ((o == InCorner || o == Land) && !hinted) hinted = true, showNotification((g_set.keyName + " deux fois : pause. " + g_set.keyName + " gardée : quitter. À la manette, LB + RB").c_str());
+    if ((o == InCorner || o == Land) && !hinted) hinted = true, showNotification((g_set.keyName + T(" deux fois : pause. ") + g_set.keyName + T(" gardée : quitter. À la manette, LB + RB")).c_str());
     if (o != OnTv) return;
     const V3 p = playerPos();  // la télé déjà réglée la plus proche, sinon on la vise
     g_tv = -1;
@@ -566,13 +637,43 @@ static void setOut(Out o) {
     for (int i = 0; i < (int)g_tvs.size(); i++) if (float d = len(g_tvs[i].c - p); d < best) best = d, g_tv = i;
     if (g_tv < 0) startPlace();
 }
-static void playItem(const Vid& i) {
-    g_cur = i, g_vserial = 0, g_autoPaused = false;
+static void keepPlace(bool save) {  // où en est la vidéo en cours
+    const PS st = g_player->state();
+    const bool over = st == PS::Ended;
+    if ((st != PS::Playing && !over) || !goodId(g_cur) || g_cur.id.empty()) return;
+    Watched w;
+    if (const Watched* o = watched(g_cur)) w = *o;
+    const std::string t = g_player->title(), ch = g_player->channel();
+    w.v = g_cur, w.v.live = false, w.v.meta.clear();
+    if (g_cur.kind == 1) w.v.title = g_cur.channel.empty() ? g_cur.id : g_cur.channel;
+    else if (!t.empty()) w.v.title = t;
+    if (w.v.channel.empty()) w.v.channel = ch;
+    if (!g_player->live()) w.pos = over ? -1 : g_player->position(), w.dur = g_player->duration();
+    if (g_watched.empty() || g_watched[0].v.id != w.v.id || g_watched[0].v.kind != w.v.kind) {
+        g_watched.erase(std::remove_if(g_watched.begin(), g_watched.end(), [&](const Watched& x) { return x.v.kind == w.v.kind && x.v.id == w.v.id; }), g_watched.end());
+        g_watched.insert(g_watched.begin(), w), save = true;
+        if (g_watched.size() > 100) g_watched.resize(100);
+    } else g_watched[0] = w;
+    if (save) saveWatched();
+}
+static void playItem(const Vid& i, bool stay = false) {  // STAY : on regardait autre chose dans l'appli, on y reste
+    if (i.kind == 5) return openList(i);
+    keepPlace(true);
+    g_cur = i, g_vserial = 0, g_autoPaused = false, g_nextAt = 0;
     viewFrame(nullptr);
-    g_player->play(i, g_set.quality);
-    go(Play, 5000);
+    g_resumed = resumeAt(i);
+    g_player->play(i, g_set.quality, g_resumed);
+    if (g_resumed > 0) note(T("Reprise à ") + clockText(g_resumed) + T(". À gauche : du début"), 6000);
+    if (!stay) go(Play, 5000);
+}
+static bool canRestart() { return g_resumed > 0 && g_player->position() < g_resumed + 25; }
+static void stepBack() {  // dix secondes, ou le tout début juste après une reprise
+    if (canRestart()) g_noteEnd = 0;
+    g_player->seek(canRestart() ? 0 : g_player->position() - 10), g_resumed = 0;
 }
 static void stopAll() {
+    keepPlace(true);
+    g_nextAt = 0, g_resumed = 0;
     g_player->stop();
     viewFrame(nullptr);
     g_vserial = 0;
@@ -588,13 +689,19 @@ static std::string clipboard() {
     }
     return trim(s);
 }
+static std::string listOf(const std::string& u) {  // la playlist d'un lien YouTube
+    const size_t p = std::min(u.find("?list="), u.find("&list="));
+    if (p == std::string::npos || u.find("youtu") == std::string::npos) return "";
+    const std::string id = u.substr(p + 6, u.find_first_of("&#", p + 6) - p - 6);
+    return goodPlaylist(id) ? id : "";
+}
 static Vid linkVid(const std::string& u) {  // un lien YouTube ou Twitch devient une vraie fiche
     Vid v;
     v.kind = 2, v.id = u, v.title = u;
     for (const char* k : {"watch?v=", "youtu.be/", "/shorts/", "/live/", "&v="}) {
         size_t p = u.find(k);
         if (p != std::string::npos && u.find("youtu") != std::string::npos && goodVideo(u.substr(p + strlen(k), 11))) {
-            v.kind = 0, v.id = u.substr(p + strlen(k), 11), v.title = "Vidéo YouTube", v.thumb = "https://i.ytimg.com/vi/" + v.id + "/mqdefault.jpg";
+            v.kind = 0, v.id = u.substr(p + strlen(k), 11), v.title = T("Vidéo YouTube"), v.thumb = "https://i.ytimg.com/vi/" + v.id + "/mqdefault.jpg";
             return v;
         }
     }
@@ -603,7 +710,7 @@ static Vid linkVid(const std::string& u) {  // un lien YouTube ou Twitch devient
     const size_t at = cl != std::string::npos ? cl + 16 : cl2 != std::string::npos ? cl2 + 6 : vo != std::string::npos ? vo + 17 : 0;
     if (at) {
         Vid x;
-        x.kind = vo != std::string::npos ? 3 : 4, x.id = u.substr(at, u.find_first_of("/?#", at) - at), x.title = x.kind == 3 ? "Rediffusion Twitch" : "Clip Twitch";
+        x.kind = vo != std::string::npos ? 3 : 4, x.id = u.substr(at, u.find_first_of("/?#", at) - at), x.title = x.kind == 3 ? T("Rediffusion Twitch") : T("Clip Twitch");
         if (goodId(x)) return x;
     } else if (p != std::string::npos) {
         std::string c = u.substr(p + 10);
@@ -613,6 +720,15 @@ static Vid linkVid(const std::string& u) {  // un lien YouTube ou Twitch devient
     }
     return v;
 }
+static void playLink(const std::string& u) {
+    const Vid v = linkVid(u);
+    const std::string l = listOf(u);
+    if (l.empty()) return g_queue.clear(), playItem(v);
+    Vid p;
+    p.kind = 5, p.id = l, p.title = T("Playlist YouTube");
+    if (v.kind == 0) p.thumb = v.thumb;
+    openList(p, v.kind == 0 ? v.id : "");
+}
 static void typing(bool twitch) {
     g_typeTw = twitch, g_text = twitch ? "" : g_query;
     go(Type, 3000);
@@ -620,14 +736,14 @@ static void typing(bool twitch) {
 static void submit(std::string s) {
     s = trim(s);
     if (s.empty()) return;
-    if (goodLink(s)) return playItem(linkVid(s));
+    if (goodLink(s)) return playLink(s);
     if (g_typeTw) {
         for (char& c : s) if (c == ' ') c = '_';
-        if (!goodChannel(s)) return note("Nom de chaîne invalide");
+        if (!goodChannel(s)) return note(T("Nom de chaîne invalide"));
         goBack();
         return openChan(s);
     }
-    g_query = s;
+    g_query = s, g_ytKind = 0;
     g_history.erase(std::remove(g_history.begin(), g_history.end(), s), g_history.end());
     g_history.insert(g_history.begin(), s);
     if (g_history.size() > 8) g_history.resize(8);
@@ -649,14 +765,13 @@ static void suggestSoon() {  // les propositions de YouTube, un quart de seconde
         g_sug->v = v, g_sug->of = t;
     }).detach();
 }
-static void leaveTv();
 static void back() {
     if (g_tvFull) { g_tvFull = false; return; }
     if (wide() && g_page == Play) return setOut(OnPhone);
     if (goBack()) return;
     if (g_page != Tabs) return tabTo(g_tab);
     if (g_tab == TabYt && !g_query.empty()) { g_query.clear(), g_scroll = g_scrollTo = 0, g_fid = 0; return; }
-    if (g_tvOn) return leaveTv();
+    if (g_tvOn && !g_remote) return leaveTv();
     closeApp();
 }
 
@@ -673,19 +788,26 @@ static void pill(uint32_t id, const std::string& s, uint32_t c, bool erase, std:
     txtMid(fit(s, 20, 1, erase ? 350 : 400), 74, 111, 20, c);
     if (erase) icon(IcClose, 452, 100, 22, kGrey);
 }
-static void playFrom(const std::vector<Vid>& list, size_t i) {  // la suite de la liste reste sous la main
+static void playFrom(const std::vector<Vid>& list, size_t i, bool stay = false) {  // la suite de la liste reste sous la main
     g_queue.assign(list.begin() + std::min(i + 1, list.size()), list.end());
-    playItem(Vid(list[i]));
+    playItem(Vid(list[i]), stay);
 }
 static void openFrom(const std::vector<Vid>& list, size_t i) {  // une chaîne hors ligne ouvre sa page
     if (i >= list.size()) return;
     if (list[i].kind == 1 && !list[i].live) return openChan(list[i].id);
+    if (list[i].kind == 5) return openList(list[i]);
     playFrom(list, i);
 }
 static void ahead(const std::vector<Vid>& v, uint32_t k) {  // celle qu'on regarde se prépare déjà : elle s'ouvrira sans attendre
-    if (k < v.size() && GetTickCount64() - g_fidAt > 450 && (v[k].kind != 1 || v[k].live)) resolveAhead(v[k], g_set.quality);
+    if (k < v.size() && GetTickCount64() - g_fidAt > 350 && v[k].kind != 5 && (v[k].kind != 1 || v[k].live)) resolveAhead(v[k], g_set.quality);
 }
 static void subsOnly(const Vid& v, float x, float y);
+static void progress(const Vid& v, float x, float y, float w) {  // le trait rose : où on s'était arrêté
+    const double at = resumeAt(v);
+    if (at <= 0) return;
+    rbox(x + 10, y, w - 20, 5, 0x000000A0, 2.5f);
+    rbox(x + 10, y, std::max(5.f, float((w - 20) * at / watched(v)->dur)), 5, kAccent, 2.5f);
+}
 static float card(uint32_t id, const Vid& v, float y, std::function<void()> act) {  // rend sa hauteur
     const float h = 384;
     const bool f = wd(id, 20, y, 472, h - 22, true, std::move(act));
@@ -694,8 +816,9 @@ static float card(uint32_t id, const Vid& v, float y, std::function<void()> act)
     if (f) ring(15, y - 5, 482, 276, kAccent, 20, 3.5f);
     if (v.live) {
         rbox(32, y + 12, 78, 26, kRed, 7);
-        txtMid(v.kind ? "LIVE" : "DIRECT", 71, y + 25, 15, kWhite, 1, 2);
-    } else if (!v.len.empty()) badge(v.len, 482, y + 256, 0x000000C8);
+        txtMid(v.kind ? "LIVE" : T("DIRECT"), 71, y + 25, 15, kWhite, 1, 2);
+    } else if (!v.len.empty()) badge(v.len, 482, y + 252, 0x000000C8);
+    progress(v, 20, y + 257, 472);
     subsOnly(v, 32, y + 12);
     avatar(v, 20, y + 282, 44);
     const auto& l = wrap(v.title, 20, 1, 408, 2);
@@ -714,7 +837,12 @@ static float small(uint32_t id, const Vid& v, float y, std::function<void()> act
     if (v.kind == 1) {
         if (v.live) ring(x - 1, y + 13, 70, 70, kAccent, 35, 3);
         avatar(v, x + 4, y + 18, 60), x += 84;
-    } else pic(v.thumb, x, y + 8, 142, 80, 10, kLine), x += 156;
+    } else {
+        pic(v.thumb, x, y + 8, 142, 80, 10, kLine);
+        if (v.kind == 5) rbox(x + 47, y + 24, 48, 48, 0x000000A0, 24), icon(IcPlay, x + 57, y + 34, 28, kWhite);
+        if (!v.len.empty()) badge(v.len, x + 138, y + 84, 0x000000C8);
+        progress(v, x, y + 80, 142), x += 156;
+    }
     const float w = 484 - x;
     if (v.kind == 1) {
         txtMid(fit(v.channel.empty() ? v.id : v.channel, 20, 1, w - 70), x, y + 28, 20, kText);
@@ -724,18 +852,18 @@ static float small(uint32_t id, const Vid& v, float y, std::function<void()> act
     } else {
         float ty = y + 10;
         for (auto& s : wrap(v.title, 18, 1, w, 2)) txt(s, x, ty, 18, kText), ty += 24;
-        txt(fit(v.channel, 15, 0, w), x, ty + 2, 15, kGrey, 0, 0);
+        txt(fit(v.channel + (v.channel.empty() || v.meta.empty() ? "" : "  ·  ") + v.meta, 15, 0, w), x, ty + 2, 15, kGrey, 0, 0);
     }
     return h;
 }
 static void clipView(bool on) { if (on) clipOn(g_big ? 104.f : 0.f, g_viewTop, g_big ? 1176.f : 512.f, g_viewBottom - g_viewTop); else clipOff(); }
 static void stateBox(bool wait, const std::string& err, float cx, float cy, uint32_t retryId, std::function<void()> again) {
     if (wait) return spinner(cx, cy, 26, kAccent);
-    txtMid(err.empty() ? "Rien à afficher" : err, cx, cy - 10, 20, kGrey, 1);
+    txtMid(err.empty() ? T("Rien à afficher") : err, cx, cy - 10, 20, kGrey, 1);
     if (!again) return;
     const bool fo = wd(retryId, cx - 80, cy + 20, 160, 46, false, std::move(again));
     rbox(cx - 80, cy + 20, 160, 46, fo ? kAccent : kCard, 23);
-    txtMid("Réessayer", cx, cy + 43, 18, kWhite, 1);
+    txtMid(T("Réessayer"), cx, cy + 43, 18, kWhite, 1);
 }
 static float gridCard(uint32_t id, const Vid& v, float x, float y, std::function<void()> act);
 static void list(const std::vector<Vid>& v, uint32_t base, std::function<void(size_t)> act) {
@@ -787,28 +915,32 @@ static void chips(uint32_t base, const std::vector<std::string>& names, int cur,
     clipOff();
 }
 static std::shared_ptr<Feed> ytFeed() {
+    if (!g_query.empty() && g_ytKind) return feed("p:" + g_query, 900000, [q = g_query](std::vector<Vid>& v, std::string& e) { return youtubeLists(q, v, e); });
     if (!g_query.empty()) return feed("q:" + g_query, 900000, [q = g_query](std::vector<Vid>& v, std::string& e) { return youtubeSearch(q, kVideos, v, e); });
-    const std::string q = kChips[g_chip].query;
+    const std::string q = kChips[g_lang][g_chip].query;
     return feed("c:" + q, 1800000, [q](std::vector<Vid>& v, std::string& e) { return youtubeSearch(q, kWeek, v, e); });
 }
 static std::vector<std::string> ytChips() {
     std::vector<std::string> v;
-    for (auto& c : kChips) v.push_back(c.name);
+    for (auto& c : kChips[g_lang]) v.push_back(c.name);
     return v;
 }
 // Des chaînes Twitch à parcourir même quand personne n'est en direct
+static const char* const kKnownEn[] = {"caseoh_", "kaicenat", "jynxzi", "ironmouse", "tarik", "shroud", "summit1g", "pokimane", "xqc", "hasanabi", "lirik", "timthetatman", "sodapoppin", "moistcr1tikal", "asmongold", "loltyler1", "esl_csgo",
+                                       "valorant", "riotgames", "gamesdonequick", "cohhcarnage", "nickmercs", "clix", "tenz", "myth", "ludwig", "zackrawrr", "emiru", "valkyrae", "disguisedtoast"};
 static const char* const kKnown[] = {"squeezie", "gotaga", "zerator", "otplol_", "domingo", "jltomy", "kamet0", "michou", "anyme023", "locklear", "inoxtag", "aminematue", "lebouseuh", "rebeudeter", "doigby", "byilhann",
                                      "etoiles", "maghla", "sardoche", "samueletienne", "terracid", "joueur_du_grenier", "antoinedaniel", "mistermv", "laink", "ponce", "zacknani", "solary", "theguill84", "littlebigwhale", "xari", "ultia"};
 static std::vector<std::string> knownChans() {
     std::vector<std::string> v = g_seenChans;
     auto add = [&](const std::string& s) { if (std::find(v.begin(), v.end(), s) == v.end()) v.push_back(s); };
     for (auto& f : g_fav) if (f.kind == 1) add(f.id);
-    for (auto k : kKnown) add(k);
+    if (g_lang) for (auto k : kKnownEn) add(k);
+    else for (auto k : kKnown) add(k);
     return v;
 }
 static std::vector<Vid> chanList() {  // en direct d'abord, le reste dans l'ordre
     auto f = feed("chans", 60000, [l = knownChans()](std::vector<Vid>& v, std::string&) {
-        for (auto& s : l) { Vid x; x.kind = 1, x.id = x.title = x.channel = s, x.meta = "Hors ligne", v.push_back(x); }
+        for (auto& s : l) { Vid x; x.kind = 1, x.id = x.title = x.channel = s, x.meta = T("Hors ligne"), v.push_back(x); }
         twitchStatus(v);
         std::stable_sort(v.begin(), v.end(), [](const Vid& a, const Vid& b) { return a.live > b.live; });
         return true;
@@ -831,7 +963,7 @@ static std::shared_ptr<ChanBox> chanBox(const std::string& login) {
             {
                 std::lock_guard<std::mutex> l(k->mx);
                 if (ok) k->c = std::move(c), k->err.clear();
-                else if (k->c.login.empty()) k->err = e.empty() ? "Twitch ne répond pas" : e;
+                else if (k->c.login.empty()) k->err = e.empty() ? T("Twitch ne répond pas") : e;
             }
             k->at = GetTickCount64(), k->busy = false;
         }).detach();
@@ -855,7 +987,7 @@ static void drawChan() {  // la page d'une chaîne Twitch, en direct ou pas
     const bool big = g_big;
     if (g_chanTab < 0 && !c.login.empty()) {  // toutes ses rediffusions sont réservées aux abonnés : les clips d'abord
         bool free = false;
-        for (auto& x : c.vods) free |= x.meta.rfind("Abonnés", 0) != 0;
+        for (auto& x : c.vods) free |= x.meta.rfind(T("Abonnés"), 0) != 0;
         g_chanTab = !free && !c.clips.empty();
     }
     if (c.login.empty()) {
@@ -872,7 +1004,7 @@ static void drawChan() {  // la page d'une chaîne Twitch, en direct ou pas
     const float tx = x0 + av + 20, tw = right - 70 - tx;
     txtMid(fit(c.name, big ? 32 : 26, 2, tw), tx, big ? 50 : 46, big ? 32 : 26, kText, 0, 2);
     txtMid(fit(c.followers, 17, 0, tw), tx, big ? 82 : 74, 17, kGrey, 0, 0);
-    txtMid(fit(c.live ? c.stream.meta : "Hors ligne" + (c.last.empty() ? "" : "  ·  " + c.last), 17, 1, tw), tx, big ? 110 : 100, 17, c.live ? kAccent : kDim);
+    txtMid(fit(c.live ? c.stream.meta : T("Hors ligne") + (c.last.empty() ? "" : "  ·  " + c.last), 17, 1, tw), tx, big ? 110 : 100, 17, c.live ? kAccent : kDim);
     heart(me, right - 52, 32);
     float y = big ? 152 : 128;
     if (c.live) {
@@ -882,21 +1014,91 @@ static void drawChan() {  // la page d'une chaîne Twitch, en direct ou pas
         fade(x0, y, w, 56, kAccent, kAccent2, true, 28);
         if (f) ring(x0 - 4, y - 4, w + 8, 64, kWhite, 32, 3);
         icon(IcPlay, x0 + 22, y + 15, 26, kWhite);
-        txtMid(fit("En direct : " + c.stream.title, 18, 1, w - 80), x0 + 58, y + 28, 18, kWhite);
+        txtMid(fit(T("En direct : ") + c.stream.title, 18, 1, w - 80), x0 + 58, y + 28, 18, kWhite);
         if (GetTickCount64() - g_openedAt > 0 && g_fid == 2800) ahead({st}, 0);
         y += 70;
     }
-    chips(2850, {"Rediffusions", "Clips"}, std::max(g_chanTab, 0), x0, y, [](int i) { g_chanTab = i; });
+    chips(2850, {T("Rediffusions"), T("Clips")}, std::max(g_chanTab, 0), x0, y, [](int i) { g_chanTab = i; });
     g_viewTop = y + 50;
     const std::vector<Vid>& v = g_chanTab == 1 ? c.clips : c.vods;
     list(v, 2000, [v](size_t i) { openFrom(v, i); });
-    if (v.empty()) txtMid(g_chanTab == 1 ? "Aucun clip" : "Cette chaîne ne garde pas ses rediffusions", big ? 688.f : 256.f, g_viewTop + 120, 19, kGrey, 1);
+    if (v.empty()) txtMid(g_chanTab == 1 ? T("Aucun clip") : T("Cette chaîne ne garde pas ses rediffusions"), big ? 688.f : 256.f, g_viewTop + 120, 19, kGrey, 1);
+}
+struct ListBox { std::mutex mx; std::vector<Vid> v; std::string title, err; std::atomic<bool> busy{false}; std::atomic<ULONGLONG> at{0}; };
+static std::shared_ptr<ListBox> listBox(const std::string& id) {
+    static std::map<std::string, std::shared_ptr<ListBox>> all;
+    auto& b = all[id];
+    if (!b) b = std::make_shared<ListBox>();
+    if (!b->busy && (!b->at || GetTickCount64() - b->at > 1800000)) {
+        b->busy = true;
+        auto k = b;
+        std::thread([k, id] {
+            std::vector<Vid> v;
+            std::string t, e;
+            const bool ok = youtubeList(id, v, t, e);
+            {
+                std::lock_guard<std::mutex> l(k->mx);
+                if (ok) k->v = std::move(v), k->title = t, k->err.clear();
+                else if (k->v.empty()) k->err = e;
+            }
+            k->at = GetTickCount64(), k->busy = false;
+        }).detach();
+    }
+    return b;
+}
+static void drawList() {  // une playlist YouTube
+    auto b = listBox(g_plist.id);
+    std::vector<Vid> v;
+    std::string t, e;
+    {
+        std::lock_guard<std::mutex> l(b->mx);
+        v = b->v, t = b->title, e = b->err;
+    }
+    const bool big = g_big;
+    const float x0 = big ? 136.f : 20.f, right = big ? 1240.f : 492.f;
+    Vid me = g_plist;
+    if (!t.empty()) me.title = t;
+    if (me.thumb.empty() && !v.empty()) me.thumb = v[0].thumb;
+    if (me.len.empty() && !v.empty()) me.len = std::to_string(v.size());
+    const auto& l = wrap(me.title, big ? 28 : 23, 2, right - 70 - x0, 2);
+    float y = big ? 24 : 30;
+    for (auto& s : l) txt(s, x0, y, big ? 28 : 23, kText, 0, 2), y += big ? 34 : 29;
+    if (v.empty()) return stateBox(b->busy || !b->at, e, big ? 688.f : 256.f, 400, 2900, [b] { b->at = 0; });
+    txt(fit((me.channel.empty() ? "" : me.channel + "  ·  ") + std::to_string(v.size()) + (g_lang ? " videos" : " vidéos"), 17, 0, right - 70 - x0), x0, y + 2, 17, kGrey, 0, 0);
+    heart(me, right - 52, 32);
+    y = big ? 124 : 122;
+    auto button = [&](uint32_t id, int ic, const char* s, float x, float w, bool main, std::function<void()> act) {
+        const bool f = wd(id, x, y, w, 52, false, std::move(act));
+        if (main) fade(x, y, w, 52, kAccent, kAccent2, true, 26);
+        else rbox(x, y, w, 52, f ? 0x2B313DFF : kCard, 26);
+        if (f) ring(x - 4, y - 4, w + 8, 60, main ? kWhite : kAccent, 30, 3);
+        const float tw = measure(s, 18, 1);
+        icon(ic, x + (w - tw - 34) / 2, y + 14, 24, kWhite), txtMid(s, x + (w - tw - 34) / 2 + 34, y + 26, 18, kWhite);
+    };
+    button(2850, IcPlay, T("Tout lire"), x0, 230, true, [v] { playFrom(v, 0); });
+    button(2851, IcShuffle, T("Aléatoire"), x0 + 242, 230, false, [v] {
+        std::vector<Vid> m = v;
+        std::mt19937 r((unsigned)GetTickCount64());
+        std::shuffle(m.begin(), m.end(), r);
+        playFrom(m, 0);
+    });
+    if (!g_plistAt.empty()) {  // le lien montrait une vidéo précise
+        for (size_t i = 0; i < v.size(); i++) if (v[i].id == g_plistAt) g_wantId = 2000 + (uint32_t)i, g_fid = 0;
+        g_plistAt.clear();
+    }
+    g_viewTop = y + 62;
+    if (big) return list(v, 2000, [v](size_t i) { playFrom(v, i); });
+    clipView(true);
+    float ly = g_viewTop + 6 - g_scroll;
+    for (size_t i = 0; i < v.size(); i++) ly += small(2000 + (uint32_t)i, v[i], ly, [v, i] { playFrom(v, i); });
+    clipView(false);
+    ahead(v, g_fid - 2000);
 }
 static void drawYt() {
     header("ViceTV");
-    if (!g_query.empty()) pill(1000, g_query, kText, true, [] { typing(false); }), g_viewTop = 146;
+    if (!g_query.empty()) pill(1000, g_query, kText, true, [] { typing(false); }), chips(1150, {T("Vidéos"), T("Playlists")}, g_ytKind, 20, 150, [](int i) { g_ytKind = i; }), g_viewTop = 200;
     else {
-        pill(1000, "Rechercher une vidéo", kGrey, false, [] { typing(false); });
+        pill(1000, T("Rechercher une vidéo"), kGrey, false, [] { typing(false); });
         chips(1100, ytChips(), g_chip, 20, 150, [](int i) { g_chip = i; });
         g_viewTop = 200;
     }
@@ -904,8 +1106,8 @@ static void drawYt() {
 }
 static void drawTw() {
     header("Twitch");
-    pill(1200, "Chercher une chaîne", kGrey, false, [] { typing(true); });
-    chips(1250, {"En direct", "Toutes les chaînes"}, g_twChip, 20, 150, [](int i) { g_twChip = i; });
+    pill(1200, T("Chercher une chaîne"), kGrey, false, [] { typing(true); });
+    chips(1250, {T("En direct"), T("Toutes les chaînes")}, g_twChip, 20, 150, [](int i) { g_twChip = i; });
     g_viewTop = 200;
     if (!g_twChip) return cards(feed("tw", 90000, twitchTop), 2000);
     const std::vector<Vid> v = chanList();
@@ -922,72 +1124,140 @@ static std::vector<Vid> favList() {  // qui est en direct en ce moment ?
         std::lock_guard<std::mutex> l(f->mx);
         s = f->v;
     }
-    std::vector<Vid> v = g_fav;
+    std::vector<Vid> v;
+    if (g_favChip == 1) {
+        for (auto& w : g_watched) {
+            Vid x = w.v;
+            if (resumeAt(x) > 0) x.meta = clockText(w.pos) + T(" sur ") + clockText(w.dur);
+            for (auto& y : s) if (x.kind == 1 && y.kind == 1 && x.id == y.id) x = y;
+            v.push_back(x);
+        }
+        return g_favShown = v;
+    }
+    for (auto& x : g_fav) if ((x.kind == 5) == (g_favChip == 2)) v.push_back(x);
     for (auto& x : v) for (auto& y : s) if (x.kind == 1 && y.kind == 1 && x.id == y.id) x = y;
     std::stable_sort(v.begin(), v.end(), [](const Vid& a, const Vid& b) { return (a.kind == 1 ? a.live ? 0 : 1 : 2) < (b.kind == 1 ? b.live ? 0 : 1 : 2); });
     return g_favShown = v;
 }
+static void openMine(size_t i) {
+    const std::vector<Vid> v = g_favShown;
+    if (g_favChip != 1 || i >= v.size()) return openFrom(v, i);
+    if (v[i].kind == 1 && !v[i].live) return openChan(v[i].id);
+    Vid x = v[i];
+    x.meta.clear();
+    g_queue.clear(), playItem(x);  // l'historique n'est pas une liste de lecture
+}
+static void mineTop() {  // favoris, historique, playlists ; et de quoi vider l'historique
+    chips(1260, {T("Favoris"), T("Historique"), T("Playlists")}, g_favChip, g_big ? 136 : 20, g_big ? 94 : 96, [](int i) { g_favChip = i; });
+    if (g_favChip != 1 || g_watched.empty()) return;
+    const float w = measure(T("Tout effacer"), 17, 1) + 34, x = (g_big ? 1240 : 492) - w, y = g_big ? 30 : 32;
+    const bool f = wd(1270, x, y, w, 40, false, [] { g_watched.clear(), saveWatched(), g_fid = 0, note(T("Historique effacé")); });
+    rbox(x, y, w, 40, f ? 0x2B313DFF : kCard, 20);
+    if (f) ring(x, y, w, 40, kAccent, 20, 2.5f);
+    txtMid(T("Tout effacer"), x + w / 2, y + 20, 17, f ? kText : kGrey, 1);
+}
+static void mineEmpty(float cx, float y) {
+    icon(g_favChip == 1 ? IcReplay : g_favChip == 2 ? IcVideo : IcHeart, cx - 32, y, 64, kLine);
+    txtMid(g_favChip == 1 ? T("Rien pour l'instant") : g_favChip == 2 ? T("Aucune playlist gardée") : T("Aucun favori"), cx, y + 96, 22, kText, 1);
+    float ly = y + 118;
+    for (auto& s : wrap(g_favChip == 1 ? T("Tes vidéos regardées arrivent ici") : g_favChip == 2 ? T("Cherche une playlist sur YouTube, ou copie son lien, puis le cœur") : T("Le cœur d'une vidéo ou d'un direct l'ajoute ici"), 17, 0, g_big ? 700 : 440, 2)) txt(s, cx, ly, 17, kGrey, 1, 0), ly += 24;
+}
 static void drawFav() {
-    header("Favoris");
-    g_viewTop = 90;
+    header(T("Mes vidéos"));
+    mineTop();
+    g_viewTop = 144;
     const std::vector<Vid> v = favList();
     clipView(true);
     float y = g_viewTop + 6 - g_scroll;
     int kind = -1;
     for (size_t i = 0; i < v.size(); i++) {
-        if ((v[i].kind == 1) != (kind == 1) || kind < 0) txtMid(v[i].kind == 1 ? "Chaînes Twitch" : "Vidéos", 24, y + 20, 18, kGrey, 0, 2), y += 42;
+        if (!g_favChip && ((v[i].kind == 1) != (kind == 1) || kind < 0)) txtMid(v[i].kind == 1 ? T("Chaînes Twitch") : T("Vidéos"), 24, y + 20, 18, kGrey, 0, 2), y += 42;
         kind = v[i].kind;
-        y += small(4000 + (uint32_t)i, v[i], y, [i] { openFrom(std::vector<Vid>(g_favShown), i); });
+        y += small(4000 + (uint32_t)i, v[i], y, [i] { openMine(i); });
     }
     clipView(false);
     ahead(v, g_fid - 4000);
-    if (v.empty()) {
-        icon(IcHeart, 224, 380, 64, kLine);
-        txtMid("Aucun favori", 256, 476, 22, kText, 1);
-        txtMid("Le cœur d'une vidéo ou d'un direct l'ajoute ici", 256, 508, 17, kGrey, 1, 0);
-    }
+    if (v.empty()) mineEmpty(256, 360);
+}
+// ---- Une version plus récente ? On demande une fois par partie à GitHub ; rien ne se télécharge tout seul.
+static std::mutex* g_vmx = new std::mutex;
+static std::string g_newer;
+static std::string newVersion() { std::lock_guard<std::mutex> l(*g_vmx); return g_newer; }
+static void checkVersion() {
+    std::thread([] {
+        Sleep(30000);
+        const std::string v = latestVersion();
+        int a = 0, b = 0, x = 0, y = 0;
+        sscanf(v.c_str(), "%d.%d", &a, &b), sscanf(kVersion, "%d.%d", &x, &y);
+        tvLog("version publiée : %s", v.empty() ? "inconnue" : v.c_str());
+        if (a * 1000 + b <= x * 1000 + y) return;
+        std::lock_guard<std::mutex> l(*g_vmx);
+        g_newer = v;
+    }).detach();
+}
+static void tellVersion() {  // dite une seule fois par version ; la ligne des Réglages, elle, reste
+    static bool done = false;
+    if (done) return;
+    const std::string v = newVersion();
+    if (v.empty()) return;
+    done = true;
+    const std::wstring f = g_paths.dir + L"\\version.txt";
+    if (trim(readAll(f)) == v) return;
+    writeAll(f, v);
+    showNotification(("ViceTV " + v + T(" est sortie ! Réglages, tout en bas")).c_str());
 }
 static float g_sx = 20, g_sw = 472;  // où sont les lignes des réglages
 static void setting(uint32_t id, int ic, const char* name, const std::string& value, float& y, std::function<bool(int)> side, std::function<void()> act) {
-    const bool f = wd(id, g_sx, y, g_sw, 68, false, act ? act : [side] { side(1); }, side);
-    rbox(g_sx, y, g_sw, 68, f ? 0x262C37FF : kCard, 16);
-    if (f) ring(g_sx, y, g_sw, 68, kAccent, 16, 2.5f);
-    icon(ic, g_sx + 18, y + 20, 28, kGrey);
-    txtMid(name, g_sx + 64, y + 34, 20, kText);
+    const float H = g_big ? 52 : 62, m = H / 2;  // sur la télé, tout doit tenir en 720
+    const bool f = wd(id, g_sx, y, g_sw, H, false, act ? act : [side] { side(1); }, side);
+    rbox(g_sx, y, g_sw, H, f ? 0x262C37FF : kCard, 16);
+    if (f) ring(g_sx, y, g_sw, H, kAccent, 16, 2.5f);
+    icon(ic, g_sx + 18, y + m - 14, 28, kGrey);
+    txtMid(name, g_sx + 64, y + m, 20, kText);
     const float r = g_sx + g_sw - 30, w = measure(value, 19, 1);
-    if (side && f) txtMid("‹", r + 12 - w - 34, y + 32, 26, kAccent, 1), txtMid("›", r + 12, y + 32, 26, kAccent, 1);
-    txtMid(value, r - (side && f ? 4 : 0), y + 34, 19, f ? kText : kGrey, 2);
-    y += 78;
+    if (side && f) txtMid("‹", r + 12 - w - 34, y + m - 2, 26, kAccent, 1), txtMid("›", r + 12, y + m - 2, 26, kAccent, 1);
+    txtMid(value, r - (side && f ? 4 : 0), y + m, 19, f ? kText : kGrey, 2);
+    y += H + (g_big ? 6 : 8);
 }
 static void drawSet() {
-    if (g_big) txtMid("Réglages", 136, 52, 32, kText, 0, 2);
-    else header("Réglages");
+    if (g_big) txtMid(T("Réglages"), 136, 52, 32, kText, 0, 2);
+    else header(T("Réglages"));
     float y = 96;
-    if (g_tvOn && g_ecran != Ecran::Oui) setting(6006, IcMove, "Ajuster l'image sur cette télé", "", y, nullptr, [] { g_fix = true; });
-    setting(6000, IcQuality, "Qualité", std::to_string(g_set.quality) + "p", y, [](int d) {
+    if (g_tvOn && !g_remote && g_ecran != Ecran::Oui) setting(6006, IcMove, T("Ajuster l'image sur cette télé"), "", y, nullptr, [] { g_fix = true; });
+    setting(6009, IcGlobe, T("Langue"), g_lang ? "English" : "Français", y, [](int) {
+        g_lang = !g_lang, g_chip = 0, g_dirty = true;
+        g_feeds.clear(), saveSettings();  // les listes sont redemandées dans la nouvelle langue
+        return true;
+    }, nullptr);
+    setting(6000, IcQuality, T("Qualité"), std::to_string(g_set.quality) + "p", y, [](int d) {
         const int q[4] = {360, 480, 720, 1080};
         int i = g_set.quality == 360 ? 0 : g_set.quality == 480 ? 1 : g_set.quality == 720 ? 2 : 3;
         g_set.quality = q[(i + d + 4) % 4], saveSettings();
         return true;
     }, nullptr);
-    setting(6001, IcVolume, "Volume", std::to_string(g_set.volume) + " %", y, [](int d) { g_set.volume = std::clamp(g_set.volume + d * 5, 0, 100), saveSettings(); return true; }, nullptr);
-    setting(6002, IcKey, "Touche de l'appli", g_set.keyName, y, [](int d) {
+    setting(6001, IcVolume, T("Volume"), std::to_string(g_set.volume) + " %", y, [](int d) { g_set.volume = std::clamp(g_set.volume + d * 5, 0, 100), saveSettings(); return true; }, nullptr);
+    setting(6002, IcKey, T("Touche de l'appli"), g_set.keyName, y, [](int d) {
         const char* k[] = {"F5", "F1", "B", "P", "M"};  // T sert au mode Spooner de Kerosene
         int i = 0;
         for (int j = 0; j < 5; j++) if (g_set.keyName == k[j]) i = j;
         setKey(k[(i + d + 5) % 5]), saveSettings();
         return true;
     }, nullptr);
-    setting(6007, IcTv, "Image sur la télé", g_set.inside ? "Intégrée" : "Par-dessus", y, [](int) { g_set.inside = !g_set.inside, saveSettings(), g_ecranAgain = true; return true; }, nullptr);
-    if (g_set.inside) setting(6008, IcQuality, "Lumière de la télé", g_set.light == 1 ? "Plus claire" : g_set.light == 2 ? "Plus sombre" : "Normale", y, [](int d) { g_set.light = (g_set.light + d + 3) % 3, saveSettings(), ecranLumiere(g_set.light); return true; }, nullptr);
-    else setting(6003, IcTv, "Stabilité sur la télé", "Niveau " + std::to_string(g_set.delay), y, [](int d) { g_set.delay = (g_set.delay + d + 4) % 4, saveSettings(); return true; }, nullptr);
-    setting(6004, IcLink, "Lire le lien copié", "", y, nullptr, [] {
+    setting(6007, IcTv, T("Image sur la télé"), g_set.inside ? T("Intégrée") : T("Par-dessus"), y, [](int) { g_set.inside = !g_set.inside, saveSettings(), g_ecranAgain = true; return true; }, nullptr);
+    if (g_set.inside) setting(6008, IcQuality, T("Lumière de la télé"), g_set.light == 1 ? T("Plus claire") : g_set.light == 2 ? T("Plus sombre") : T("Normale"), y, [](int d) { g_set.light = (g_set.light + d + 3) % 3, saveSettings(), ecranLumiere(g_set.light); return true; }, nullptr);
+    else setting(6003, IcTv, T("Stabilité sur la télé"), T("Niveau ") + std::to_string(g_set.delay), y, [](int d) { g_set.delay = (g_set.delay + d + 4) % 4, saveSettings(); return true; }, nullptr);
+    setting(6010, IcReplay, T("Enchaîner les vidéos"), g_set.chain ? T("Oui") : T("Non"), y, [](int) { g_set.chain = !g_set.chain, g_nextAt = 0, saveSettings(); return true; }, nullptr);
+    setting(6004, IcLink, T("Lire le lien copié"), "", y, nullptr, [] {
         const std::string c = clipboard();
-        if (goodLink(c)) playItem(linkVid(c));
-        else note("Copie d'abord un lien YouTube ou Twitch");
+        if (goodLink(c)) playLink(c);
+        else note(T("Copie d'abord un lien YouTube ou Twitch"));
     });
-    setting(6005, IcErase, "Effacer mes recherches", std::to_string(g_history.size()), y, nullptr, [] { g_history.clear(), saveHistory(), note("Recherches effacées"); });
-    txtMid("ViceTV 2.5  ·  créé par xolde", g_sx + g_sw / 2, y + 26, 15, kDim, 1, 0);
+    setting(6005, IcErase, T("Effacer mes recherches"), std::to_string(g_history.size()), y, nullptr, [] { g_history.clear(), saveHistory(), note(T("Recherches effacées")); });
+    if (std::string nv = newVersion(); !nv.empty()) setting(6011, IcDown, (T("Nouvelle version ") + nv + T(" : voir la page")).c_str(), "", y, nullptr, [] {
+        std::thread([] { ShellExecuteW(nullptr, L"open", L"https://github.com/xolde50-spec/ViceTV/releases/latest", nullptr, nullptr, SW_SHOWNORMAL); }).detach();
+        note(T("Page ouverte dans ton navigateur"));
+    });
+    txtMid(std::string("ViceTV ") + kVersion + (g_lang ? "  ·  made by xolde" : "  ·  créé par xolde"), g_sx + g_sw / 2, y + (g_big ? 14 : 22), 15, kDim, 1, 0);
 }
 static void bottomBar() {
     const bool playing = g_player->state() != PS::Idle;
@@ -1003,19 +1273,19 @@ static void bottomBar() {
         const std::string t = g_player->title();
         txtMid(fit(t.empty() ? g_cur.title : t, 17, 1, 366 - x), x, y + 22, 17, kText);
         const PS st = g_player->state();
-        txtMid(st == PS::Resolving || st == PS::Buffering ? "Chargement…" : st == PS::Error ? "Erreur" : g_player->paused() ? "En pause" : g_outTo == OnTv || g_outTo == OnGame ? "Sur la télé" : g_outTo == InCorner ? "Dans le coin" : g_player->live() ? "En direct" : clockText(g_player->position()), x, y + 44, 15, kGrey, 0, 0);
+        rbox(x, y + 36, 19, 19, kAccent, 9.5f), txtMid("Y", x + 9.5f, y + 45.5f, 12.5f, kWhite, 1, 2);
+        txtMid(fit(std::string(T("Revenir")) + "  ·  " + std::string(st == PS::Resolving || st == PS::Buffering ? T("Chargement…") : st == PS::Error ? T("Erreur") : g_player->paused() ? T("En pause") : g_outTo == OnTv || g_outTo == OnGame ? T("Sur la télé") : g_outTo == InCorner ? T("Dans le coin") : g_player->live() ? T("En direct") : clockText(g_player->position())), 14.5f, 0, 340 - x), x + 25, y + 45, 14.5f, kGrey, 0, 0);
         const bool p = wd(1301, 378, y, 58, 64, false, [] { g_player->setPaused(!g_player->paused()); });
         if (p) ring(381, y + 6, 52, 52, kAccent, 26, 2.5f);
         icon(g_player->paused() ? IcPlay : IcPause, 392, y + 10, 30, kWhite);
-        const bool q = wd(1302, 438, y, 58, 64, false, [] { stopAll(), g_fid = 0, note("Vidéo arrêtée", 1800); });
+        const bool q = wd(1302, 438, y, 58, 64, false, [] { stopAll(), g_fid = 0, note(T("Vidéo arrêtée"), 1800); });
         if (q) ring(441, y + 6, 52, 52, kAccent, 26, 2.5f);
         icon(IcClose, 453, y + 11, 28, kWhite);
-        txtMid("Y", 407, y + 52, 13, kGrey, 1);
-        if (g_tab != TabFav) txtMid("X", 467, y + 52, 13, kGrey, 1);
+        if (g_tab != TabFav || g_page != Tabs) txtMid("X", 467, y + 52, 13, kGrey, 1);
     }
     rbox(0, 928, 512, 96, kBar);
     rbox(0, 928, 512, 1.5f, kLine);
-    const char* names[4] = {"YouTube", "Twitch", "Favoris", "Réglages"};
+    const char* names[4] = {"YouTube", "Twitch", T("Mes vidéos"), T("Réglages")};
     const int ics[4] = {IcVideo, IcLive, IcHeart, IcGear};
     for (int i = 0; i < 4; i++) {
         const float x = i * 128.f;
@@ -1026,7 +1296,8 @@ static void bottomBar() {
         txtMid(names[i], x + 64, 988, 15, c, 1);
     }
 }
-static const char* const kKeys[4] = {"1234567890", "azertyuiop", "qsdfghjklm", "wxcvbn_-'."};
+static const char* const kKeyboards[2][4] = {{"1234567890", "azertyuiop", "qsdfghjklm", "wxcvbn_-'."}, {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm_-."}};
+#define kKeys kKeyboards[g_lang]
 static std::vector<std::string> proposals(bool& old) {
     // propositions, ou dernières recherches
     std::vector<std::string> v;
@@ -1050,14 +1321,14 @@ static void drawType() {
     icon(g_typeTw ? IcLive : IcSearch, 40, 50, 24, kGrey);
     std::string s = g_text;
     while (measure(s, 22, 1) > 380 && !s.empty()) s = s.substr(letters(s)[1]);
-    if (g_text.empty()) txtMid(g_typeTw ? "Nom de la chaîne Twitch" : "Rechercher sur YouTube", 80, 62, 20, kDim, 0, 0);
+    if (g_text.empty()) txtMid(g_typeTw ? T("Nom de la chaîne Twitch") : T("Rechercher sur YouTube"), 80, 62, 20, kDim, 0, 0);
     else txtMid(s, 78, 62, 22, kText);
     if (GetTickCount64() / 500 % 2) rbox(80 + (g_text.empty() ? -4 : measure(s, 22, 1)), 48, 2.5f, 28, kAccent);
     bool old = false;
     std::vector<std::string> v = proposals(old);
     if (v.size() > 7) v.resize(7);
     float y = 108;
-    if (old && !v.empty()) txtMid("Récentes", 28, y + 14, 16, kDim, 0, 2), y += 32;
+    if (old && !v.empty()) txtMid(T("Récentes"), 28, y + 14, 16, kDim, 0, 2), y += 32;
     for (size_t i = 0; i < v.size() && y < 540; i++, y += 58) {
         const std::string w = v[i];
         const bool f = wd(3100 + (uint32_t)i, 12, y, 488, 54, false, [w] { submit(w); });
@@ -1074,7 +1345,7 @@ static void drawType() {
             rbox(x, ky, 45, 66, f ? kAccent : kLine, 10);
             txtMid(std::string(1, ch), x + 22.5f, ky + 32, 24, kWhite, 1);
         }
-    struct { const char* t; int ic; float x, w; } k[4] = {{"Retour", IcDown, 11, 84}, {"espace", -1, 99.4f, 193}, {"", IcErase, 296.8f, 88}, {"OK", -1, 388.6f, 110}};
+    struct { const char* t; int ic; float x, w; } k[4] = {{T("Retour"), IcDown, 11, 84}, {T("espace"), -1, 99.4f, 193}, {"", IcErase, 296.8f, 88}, {"OK", -1, 388.6f, 110}};
     for (int i = 0; i < 4; i++) {
         const bool f = wd(3300 + i, k[i].x, 912, k[i].w, 70, false, [i] {
             if (i == 0) back();
@@ -1089,12 +1360,33 @@ static void drawType() {
         else txtMid(k[i].t, k[i].x + k[i].w / 2, 947, i == 3 ? 22 : 18, kWhite, 1);
     }
 }
+// ---- Avance rapide : la flèche gardée, de plus en plus vite. On ne rouvre la vidéo qu'au moment de lâcher.
+static double g_scrub = -1;         // là où on va, ou -1
+static int g_scrubDir = 0;
+static double shownPos() { return g_scrub >= 0 ? g_scrub : g_player->position(); }
+static void scrubText(float cx, float cy, float size) {
+    if (g_scrub < 0) return;
+    const std::string t = clockText(g_scrub), d = g_player->duration() > 0 ? T(" sur ") + clockText(g_player->duration()) : "";
+    const float w = std::max(measure(t, size, 2), measure(d, size * 0.42f, 1)) + size * 1.9f;
+    rbox(cx - w / 2, cy - size * 0.95f, w, size * 1.9f, 0x000000B8, size * 0.4f);
+    txtMid(g_scrubDir > 0 ? "»" : "«", g_scrubDir > 0 ? cx + w / 2 - size * 0.42f : cx - w / 2 + size * 0.42f, cy - size * 0.26f, size * 0.9f, kAccent, 1, 2);
+    txtMid(t, cx, cy - size * 0.2f, size, kWhite, 1, 2), txtMid(d, cx, cy + size * 0.55f, size * 0.42f, kGrey, 1);
+}
+static std::string endText() {
+    if (!g_nextAt) return T("Terminé");
+    const ULONGLONG now = GetTickCount64();
+    return T("Suivante dans ") + std::to_string(g_nextAt > now ? (g_nextAt - now + 999) / 1000 : 0);
+}
 static void roundButton(uint32_t id, int ic, float cx, float cy, float r, bool main, std::function<void()> act) {
     const bool f = wd(id, cx - r, cy - r, r * 2, r * 2, false, act);
     if (main) fade(cx - r, cy - r, r * 2, r * 2, kAccent, kAccent2, false, r);
     else rbox(cx - r, cy - r, r * 2, r * 2, kCard, r);
     if (f) ring(cx - r - 5, cy - r - 5, r * 2 + 10, r * 2 + 10, main ? kWhite : kAccent, r + 5, 3);
     icon(ic, cx - r * 0.55f, cy - r * 0.55f, r * 1.1f, kWhite);
+}
+static std::string openText(PS st) {  // une pub ouvre la vidéo : YouTube ne la donne qu'après quelques secondes
+    const int n = st == PS::Resolving ? g_player->waitLeft() : 0;
+    return n ? T("YouTube fait patienter : ") + std::to_string(n) + " s" : std::string(st == PS::Resolving ? T("Ouverture…") : T("Chargement…"));
 }
 static void drawPlay() {
     const PS st = g_player->state();
@@ -1107,19 +1399,22 @@ static void drawPlay() {
     } else {
         pic(g_cur.thumb, 0, 28, 512, 288, 0, 0x14171DFF);
         rbox(0, 28, 512, 288, st == PS::Error ? 0x000000C8 : 0x00000090);
-        if (wait) spinner(256, 160, 30), txtMid(st == PS::Resolving ? "Ouverture…" : "Chargement…", 256, 222, 18, kText, 1);
+        if (wait) spinner(256, 160, 30), txtMid(openText(st), 256, 222, 18, kText, 1);
         else {
-            icon(st == PS::Error ? IcClose : st == PS::Ended ? IcReplay : g_outTo == OnTv ? IcTv : IcPip, 232, 120, 48, kWhite);
-            txtMid(st == PS::Error ? g_player->error() : st == PS::Ended ? "Terminé" : g_outTo == OnTv || g_outTo == OnGame ? "Lecture sur la télé" : g_outTo == Full ? "Lecture en plein écran" : g_outTo == Land ? "Lecture en paysage" : "Lecture dans le coin de l'écran", 256, 198, 19, kText, 1);
+            icon(st == PS::Error ? IcClose : st == PS::Ended ? IcReplay : g_outTo == OnTv || g_outTo == OnGame ? IcTv : IcPip, 232, 120, 48, kWhite);
+            float ey = 198;
+            if (st == PS::Error) for (auto& s : wrap(g_player->error(), 19, 1, 440, 3)) txtMid(s, 256, ey, 19, kText, 1), ey += 26;
+            else txtMid(st == PS::Ended ? endText() : std::string(g_outTo == OnTv || g_outTo == OnGame ? T("Lecture sur la télé") : g_outTo == Full ? T("Lecture en plein écran") : g_outTo == Land ? T("Lecture en paysage") : T("Lecture dans le coin de l'écran")), 256, 198, 19, kText, 1);
         }
     }
+    scrubText(256, 172, 54);
     float y = 336;
     if (live) {
         rbox(20, y, 86, 27, kRed, 7);
-        txtMid("DIRECT", 63, y + 13.5f, 15, kWhite, 1, 2);
+        txtMid(T("DIRECT"), 63, y + 13.5f, 15, kWhite, 1, 2);
         txtMid(fit(g_cur.meta, 16, 0, 370), 120, y + 13.5f, 16, kGrey, 0, 0);
     } else {
-        const double d = g_player->duration(), p = std::clamp(g_player->position(), 0.0, std::max(d, 0.0));
+        const double d = g_player->duration(), p = std::clamp(shownPos(), 0.0, std::max(d, 0.0));
         const float k = d > 0 ? (float)(p / d) : 0;
         const bool f = wd(5001, 20, y - 6, 472, 20, false, [] {}, [](int s) { g_player->seek(g_player->position() + s * 10); return true; });
         rbox(20, y + 2, 472, f ? 8 : 5, kLine, f ? 4 : 2.5f);
@@ -1154,23 +1449,11 @@ static void drawPlay() {
         else g_player->setPaused(!g_player->paused());
     });
     if (!live) {
-        roundButton(5003, IcBack, 136, 570, 31, false, [] { g_player->seek(g_player->position() - 10); });
+        roundButton(5003, canRestart() ? IcReplay : IcBack, 136, 570, 31, false, stepBack);
         roundButton(5004, IcFwd, 376, 570, 31, false, [] { g_player->seek(g_player->position() + 10); });
     }
     // où regarder
-    rbox(20, 642, 472, 64, kCard, 18);
-    const char* n[3] = {"Téléphone", "Télé", "Coin"};
-    const int ics[3] = {IcPhone, IcTv, IcPip};
-    for (int i = 0; i < 3; i++) {
-        const float x = 26 + i * 154.f, w = 152;
-        const bool f = wd(5010 + i, x, 648, w, 52, false, [i] { setOut((Out)i); });
-        if ((int)g_outTo == i) fade(x, 648, w, 52, kAccent, kAccent2, true, 14);
-        if (f) ring(x, 648, w, 52, (int)g_outTo == i ? kWhite : kAccent, 14, 2.5f);
-        const float tw = measure(n[i], 17, 1);
-        icon(ics[i], x + (w - tw - 32) / 2, 662, 24, kWhite);
-        txtMid(n[i], x + (w - tw - 32) / 2 + 32, 674, 17, kWhite);
-    }
-    y = 720;
+    y = 642;
     auto wideButton = [&](uint32_t id, int ic, const char* s, float x, float w, std::function<void()> act) {
         const bool f = wd(id, x, y, w, 54, false, act);
         rbox(x, y, w, 54, f ? 0x2B313DFF : kCard, 16);
@@ -1179,10 +1462,28 @@ static void drawPlay() {
         icon(ic, x + (w - tw - 34) / 2, y + 15, 24, kGrey);
         txtMid(s, x + (w - tw - 34) / 2 + 34, y + 27, 17.5f, kText);
     };
-    if (g_outTo == OnTv) wideButton(5020, IcFull, "Voir de face", 20, 231, focusTv), wideButton(5021, IcMove, "Replacer", 261, 231, startPlace), y += 66;
-    wideButton(5022, IcCount, "Paysage", 20, 231, [] { setOut(Land); });
-    wideButton(5023, IcFull, "Plein écran", 261, 231, [] { setOut(Full); });
+    if (g_remote) {
+        wideButton(5024, IcPhone, T("Regarder sur le téléphone"), 20, 472, [] { leaveTv(true); });
+        y = 720;
+    } else {
+    rbox(20, 642, 472, 64, kCard, 18);
+    const char* n[3] = {T("Téléphone"), T("Télé"), T("Coin")};
+    const int ics[3] = {IcPhone, IcTv, IcPip};
+    for (int i = 0; i < 3; i++) {
+        const float x = 26 + i * 154.f, w = 152;
+        const bool f = wd(5010 + i, x, 648, w, 52, false, [i] { GameTv t; if (i == OnTv && tvNearby(t)) toTv(); else setOut((Out)i); });
+        if ((int)g_outTo == i) fade(x, 648, w, 52, kAccent, kAccent2, true, 14);
+        if (f) ring(x, 648, w, 52, (int)g_outTo == i ? kWhite : kAccent, 14, 2.5f);
+        const float tw = measure(n[i], 17, 1);
+        icon(ics[i], x + (w - tw - 32) / 2, 662, 24, kWhite);
+        txtMid(n[i], x + (w - tw - 32) / 2 + 32, 674, 17, kWhite);
+    }
+        y = 720;
+    if (g_outTo == OnTv) wideButton(5020, IcFull, T("Voir de face"), 20, 231, focusTv), wideButton(5021, IcMove, T("Replacer"), 261, 231, startPlace), y += 66;
+    wideButton(5022, IcCount, T("Paysage"), 20, 231, [] { setOut(Land); });
+    wideButton(5023, IcFull, T("Plein écran"), 261, 231, [] { setOut(Full); });
     y += 66;
+    }
     const bool vf = wd(5030, 20, y, 306, 54, false, [] {}, [](int d) { g_set.volume = std::clamp(g_set.volume + d * 5, 0, 100), saveSettings(); return true; });
     rbox(20, y, 306, 54, vf ? 0x2B313DFF : kCard, 16);
     if (vf) ring(20, y, 306, 54, kAccent, 16, 2.5f);
@@ -1191,10 +1492,10 @@ static void drawPlay() {
     if (g_set.volume) fade(74, y + 24, 1.9f * g_set.volume, 6, kAccent, kAccent2, true, std::min(3.f, 0.95f * g_set.volume));
     rbox(74 + 1.9f * g_set.volume - 9, y + 18, 18, 18, kWhite, 9);
     txtMid(std::to_string(g_set.volume), 314, y + 27, 18, kText, 2);
-    wideButton(5041, IcClose, "Arrêter", 338, 154, [] { stopAll(), back(); });
+    wideButton(5041, IcClose, T("Arrêter"), 338, 154, [] { stopAll(), back(); });
     if (!g_queue.empty() && g_outTo != OnTv) {
         const Vid next = g_queue[0];
-        txtMid("À suivre", 24, 876, 16, kGrey, 0, 2);
+        txtMid(T("À suivre"), 24, 876, 16, kGrey, 0, 2);
         g_viewTop = 0, g_viewBottom = 1024;
         small(5050, next, 894, [] { if (!g_queue.empty()) playFrom(std::vector<Vid>(g_queue), 0); });
         if (g_fid == 5050 && GetTickCount64() - g_fidAt > 450) resolveAhead(next, g_set.quality);
@@ -1203,9 +1504,9 @@ static void drawPlay() {
 // ---- Le format télé : 1280 x 720, vu depuis le canapé
 static bool playingNow() { return g_player->state() != PS::Idle; }
 static void subsOnly(const Vid& v, float x, float y) {  // Twitch la garde pour les abonnés de la chaîne
-    if (v.kind != 3 || v.meta.rfind("Abonnés", 0) != 0) return;
+    if (v.kind != 3 || v.meta.rfind(T("Abonnés"), 0) != 0) return;
     rbox(x, y, 88, 26, 0x5B2FB5FF, 7);
-    txtMid("ABONNÉS", x + 44, y + 13, 14, kWhite, 1, 2);
+    txtMid(T("ABONNÉS"), x + 44, y + 13, 14, kWhite, 1, 2);
 }
 static float gridCard(uint32_t id, const Vid& v, float x, float y, std::function<void()> act) {
     const float w = 352, h = 198;
@@ -1214,13 +1515,15 @@ static float gridCard(uint32_t id, const Vid& v, float x, float y, std::function
     if (v.kind == 1 && !v.live) {  // une chaîne hors ligne : son visage
         fade(x, y, w, h, 0x232834FF, 0x171A22FF, false, 14);
         avatar(v, x + w / 2 - 50, y + h / 2 - 50, 100);
-        badge("HORS LIGNE", x + w - 10, y + h - 10, 0x000000A0);
+        badge(T("HORS LIGNE"), x + w - 10, y + h - 10, 0x000000A0);
     } else {
         pic(v.thumb, x, y, (int)w, (int)h, 14);
         if (v.live) {
             rbox(x + 12, y + 12, 74, 26, kRed, 7);
-            txtMid(v.kind ? "LIVE" : "DIRECT", x + 49, y + 25, 15, kWhite, 1, 2);
-        } else if (!v.len.empty()) badge(v.len, x + w - 10, y + h - 10, 0x000000C8);
+            txtMid(v.kind ? "LIVE" : T("DIRECT"), x + 49, y + 25, 15, kWhite, 1, 2);
+        } else if (!v.len.empty()) badge(v.len, x + w - 10, y + h - (resumeAt(v) > 0 ? 16 : 10), 0x000000C8);
+        if (v.kind == 5) rbox(x + w / 2 - 34, y + h / 2 - 34, 68, 68, 0x000000A0, 34), icon(IcPlay, x + w / 2 - 20, y + h / 2 - 20, 40, kWhite);
+        progress(v, x, y + h - 9, w);
         subsOnly(v, x + 12, y + 12);
     }
     if (f) ring(x - 6, y - 6, w + 12, h + 12, kAccent, 19, 4);
@@ -1237,27 +1540,28 @@ static void rail() {
     rbox(0, 0, 104, 720, kBar);
     rbox(103, 0, 1, 720, kLine);
     logo(26, 26, 52);
-    const char* names[4] = {"YouTube", "Twitch", "Favoris", "Réglages"};
+    const char* names[4] = {"YouTube", "Twitch", T("Mes vidéos"), T("Réglages")};
     const int ics[4] = {IcVideo, IcLive, IcHeart, IcGear};
     for (int i = 0; i < 4; i++) {
         const float y = 124 + i * 98.f;
-        const bool f = wd(1400 + i, 10, y, 84, 82, false, [i] { tabTo((Tab)i); }), on = g_page == Chan ? i == TabTw : g_tab == i && g_page == Tabs;
+        const bool f = wd(1400 + i, 10, y, 84, 82, false, [i] { tabTo((Tab)i); }), on = g_page == Chan ? i == TabTw : g_tab == i && (g_page == Tabs || g_page == Plist);
         if (f || on) rbox(10, y, 84, 82, f ? 0x2B313DFF : 0x1D212AFF, 18);
         if (f) ring(10, y, 84, 82, kAccent, 18, 3);
         icon(on && i == 2 ? IcHeartFull : ics[i], 35, y + 14, 34, on ? kAccent : f ? kText : kGrey);
         txtMid(names[i], 52, y + 63, 14.5f, on ? kAccent : f ? kText : kGrey, 1);
     }
     if (playingNow()) {
-        const bool q = wd(1302, 10, 524, 84, 82, false, [] { stopAll(), g_fid = 0, note("Vidéo arrêtée", 1800); });
+        const bool q = wd(1302, 10, 524, 84, 82, false, [] { stopAll(), g_fid = 0, note(T("Vidéo arrêtée"), 1800); });
         rbox(10, 524, 84, 82, q ? 0x2B313DFF : kCard, 18);
         if (q) ring(10, 524, 84, 82, kAccent, 18, 3);
         icon(IcClose, 37, 538, 30, q ? kText : kGrey);
-        txtMid("Quitter", 52, 587, 14.5f, q ? kText : kGrey, 1);
+        txtMid(T("Quitter"), 52, 587, 14.5f, q ? kText : kGrey, 1);
         const bool f = wd(1300, 10, 616, 84, 82, false, [] { go(Play, 5000); });
         fade(10, 616, 84, 82, kAccent, kAccent2, false, 18);
         if (f) ring(6, 612, 92, 90, kWhite, 22, 3);
         icon(IcPlay, 35, 630, 34, kWhite);
-        txtMid("Lecture", 52, 679, 14.5f, kWhite, 1);
+        txtMid(T("Lecture"), 52, 679, 14.5f, kWhite, 1);
+        rbox(74, 611, 24, 24, kWhite, 12), txtMid("Y", 86, 623, 14, kAccent, 1, 2);
     }
 }
 static void bigPill(uint32_t id, const std::string& s, uint32_t c, bool erase, bool twitch) {
@@ -1267,18 +1571,18 @@ static void bigPill(uint32_t id, const std::string& s, uint32_t c, bool erase, b
     icon(IcSearch, 156, 39, 26, kGrey);
     txtMid(fit(s, 21, 1, 440), 196, 52, 21, c);
     if (erase) icon(IcClose, 652, 41, 22, kGrey);
-    txtMid(g_set.keyName + " : rendre la main     Garder appuyée : tout arrêter", 1240, 52, 16, kDim, 2, 0);
+    txtMid(g_set.keyName + T(" : rendre la main     Garder appuyée : tout arrêter"), 1240, 52, 16, kDim, 2, 0);
 }
 static void bigTabs() {
     rail();
     g_viewBottom = 720;
     if (g_tab == TabYt) {
-        if (!g_query.empty()) bigPill(1000, g_query, kText, true, false), g_viewTop = 92;
-        else bigPill(1000, "Rechercher une vidéo", kGrey, false, false), chips(1100, ytChips(), g_chip, 136, 94, [](int i) { g_chip = i; }), g_viewTop = 142;
+        if (!g_query.empty()) bigPill(1000, g_query, kText, true, false), chips(1150, {T("Vidéos"), T("Playlists")}, g_ytKind, 136, 94, [](int i) { g_ytKind = i; }), g_viewTop = 142;
+        else bigPill(1000, T("Rechercher une vidéo"), kGrey, false, false), chips(1100, ytChips(), g_chip, 136, 94, [](int i) { g_chip = i; }), g_viewTop = 142;
         cards(ytFeed(), 2000);
     } else if (g_tab == TabTw) {
-        bigPill(1200, "Chercher une chaîne", kGrey, false, true);
-        chips(1250, {"En direct", "Toutes les chaînes"}, g_twChip, 136, 94, [](int i) { g_twChip = i; });
+        bigPill(1200, T("Chercher une chaîne"), kGrey, false, true);
+        chips(1250, {T("En direct"), T("Toutes les chaînes")}, g_twChip, 136, 94, [](int i) { g_twChip = i; });
         g_viewTop = 142;
         if (!g_twChip) cards(feed("tw", 90000, twitchTop), 2000);
         else {
@@ -1287,11 +1591,12 @@ static void bigTabs() {
             if (v.empty()) spinner(688, 400, 26, kAccent);
         }
     } else if (g_tab == TabFav) {
-        txtMid("Favoris", 136, 52, 32, kText, 0, 2);
-        g_viewTop = 88;
+        txtMid(T("Mes vidéos"), 136, 52, 32, kText, 0, 2);
+        mineTop();
+        g_viewTop = 142;
         const std::vector<Vid> v = favList();
-        list(v, 4000, [](size_t i) { openFrom(std::vector<Vid>(g_favShown), i); });
-        if (v.empty()) icon(IcHeart, 656, 270, 64, kLine), txtMid("Aucun favori pour l'instant", 688, 366, 22, kText, 1), txtMid("Le cœur d'une vidéo ou d'une chaîne l'ajoute ici", 688, 400, 18, kGrey, 1, 0);
+        list(v, 4000, [](size_t i) { openMine(i); });
+        if (v.empty()) mineEmpty(688, 270);
     } else g_sx = 136, g_sw = 760, drawSet(), g_sx = 20, g_sw = 472;
 }
 static void bigType() {
@@ -1301,7 +1606,7 @@ static void bigType() {
     icon(g_typeTw ? IcLive : IcSearch, 158, 44, 26, kGrey);
     std::string s = g_text;
     while (measure(s, 26, 1) > 960 && !s.empty()) s = s.substr(letters(s)[1]);
-    if (g_text.empty()) txtMid(g_typeTw ? "Nom de la chaîne Twitch, en direct ou pas" : "Rechercher sur YouTube", 204, 57, 23, kDim, 0, 0);
+    if (g_text.empty()) txtMid(g_typeTw ? T("Nom de la chaîne Twitch, en direct ou pas") : T("Rechercher sur YouTube"), 204, 57, 23, kDim, 0, 0);
     else txtMid(s, 200, 57, 26, kText);
     if (GetTickCount64() / 500 % 2) rbox(202 + (g_text.empty() ? -3 : measure(s, 26, 1)), 41, 3, 32, kAccent);
     bool old = false;
@@ -1324,7 +1629,7 @@ static void bigType() {
             rbox(x, y, 62, 86, f ? kAccent : kLine, 13);
             txtMid(std::string(1, ch), x + 31, y + 42, 32, kWhite, 1);
         }
-    struct { const char* t; int ic; float x, w; } k[4] = {{"", IcDown, 136, 131}, {"espace", -1, 274, 269}, {"", IcErase, 550, 131}, {"OK", -1, 688, 131}};
+    struct { const char* t; int ic; float x, w; } k[4] = {{"", IcDown, 136, 131}, {T("espace"), -1, 274, 269}, {"", IcErase, 550, 131}, {"OK", -1, 688, 131}};
     for (int i = 0; i < 4; i++) {
         const bool f = wd(3300 + i, k[i].x, 514, k[i].w, 86, false, [i] {
             if (i == 0) back();
@@ -1340,14 +1645,14 @@ static void bigType() {
     }
 }
 static bool running() { const PS st = g_player->state(); return st == PS::Playing || st == PS::Buffering || st == PS::Resolving; }
-static void say(const std::string& s) { if (g_on) note(s, 1800); else showNotification(("ViceTV : " + s).c_str()); }
+static void say(const std::string& s) { if (g_on) note(s, 1800); else showNotification((T("ViceTV : ") + s).c_str()); }
 static void pauseFlip() {
     if (g_player->state() != PS::Playing) return;
     g_player->setPaused(!g_player->paused()), g_ctlAt = GetTickCount64(), g_dirty = true;
-    say(g_player->paused() ? "Pause" : "Lecture");
+    say(g_player->paused() ? "Pause" : T("Lecture"));
 }
 static bool controlsUp() {  // les boutons du lecteur s'effacent tout seuls
-    return g_player->state() != PS::Playing || g_player->paused() || GetTickCount64() - g_ctlAt < 4500;
+    return g_player->state() != PS::Playing || g_player->paused() || GetTickCount64() - g_ctlAt < 4500 || g_scrub >= 0;
 }
 static void bigPlay() {
     const PS st = g_player->state();
@@ -1355,10 +1660,11 @@ static void bigPlay() {
     if (st != PS::Playing) {
         pic(g_cur.thumb, 0, 0, 1280, 720, 0, 0x0B0D11FF);
         rbox(0, 0, 1280, 720, st == PS::Error || st == PS::Ended ? 0x000000D0 : 0x00000098);
-        if (wait) spinner(640, 330, 44), txtMid(st == PS::Resolving ? "Ouverture…" : "Chargement…", 640, 416, 23, kText, 1);
-        else icon(st == PS::Error ? IcClose : IcReplay, 604, 280, 72, kWhite), txtMid(st == PS::Error ? g_player->error() : "Terminé", 640, 392, 25, kText, 1);
+        if (wait) spinner(640, 330, 44), txtMid(openText(st), 640, 416, 23, kText, 1);
+        else icon(st == PS::Error ? IcClose : IcReplay, 604, 280, 72, kWhite), txtMid(st == PS::Error ? g_player->error() : endText(), 640, 392, 25, kText, 1);
     }
     if (!controlsUp()) return;
+    scrubText(640, 330, 84);
     const bool full = g_tvOn ? g_tvFull : g_outTo == Full;
     if (st == PS::Playing) fade(0, 0, 1280, 170, 0x000000C0, 0x00000000, false), fade(0, 430, 1280, 290, 0x00000000, 0x000000E0, false);
     const std::string t = g_player->title(), login = g_cur.kind == 1 ? g_cur.id : g_cur.login;
@@ -1367,9 +1673,9 @@ static void bigPlay() {
     txtMid(fit((g_cur.channel.empty() ? g_player->channel() : g_cur.channel) + (g_cur.meta.empty() ? "" : "   ·   " + g_cur.meta), 19, 0, 1080), 124, 84, 19, 0xD5D9E2FF, 0, 0);
     if (live) {
         rbox(40, 556, 96, 32, kRed, 8);
-        txtMid("DIRECT", 88, 572, 17, kWhite, 1, 2);
+        txtMid(T("DIRECT"), 88, 572, 17, kWhite, 1, 2);
     } else {
-        const double d = g_player->duration(), p = std::clamp(g_player->position(), 0.0, std::max(d, 0.0));
+        const double d = g_player->duration(), p = std::clamp(shownPos(), 0.0, std::max(d, 0.0));
         const float k = d > 0 ? (float)(p / d) : 0;
         const bool f = wd(5001, 40, 558, 1200, 26, false, [] {}, [](int s) { g_player->seek(g_player->position() + s * (g_player->duration() > 3600 ? 60 : 10)); return true; });
         rbox(40, 567, 1200, f ? 10 : 6, 0xFFFFFF50, f ? 5 : 3);
@@ -1383,7 +1689,7 @@ static void bigPlay() {
     float x = 78;
     auto button = [&](uint32_t id, int ic, bool main, std::function<void()> act) { roundButton(id, ic, x, 646, main ? 38 : 31, main, std::move(act)), x += main ? 92 : 80; };
     button(5000, again ? IcReplay : g_player->paused() ? IcPlay : IcPause, true, [again, cur] { if (again) playItem(cur); else g_player->setPaused(!g_player->paused()); });
-    if (!live) button(5003, IcBack, false, [] { g_player->seek(g_player->position() - 10); }), button(5004, IcFwd, false, [] { g_player->seek(g_player->position() + 10); });
+    if (!live) button(5003, canRestart() ? IcReplay : IcBack, false, stepBack), button(5004, IcFwd, false, [] { g_player->seek(g_player->position() + 10); });
     button(5002, isFav(cur) ? IcHeartFull : IcHeart, false, [cur] { toggleFav(cur); });
     button(5060, full && !g_tvOn ? IcCount : full ? IcDown : IcFull, false, [] { if (g_tvOn) g_tvFull = !g_tvFull; else setOut(g_outTo == Full ? Land : Full); });
     auto wide = [&](uint32_t id, int ic, const std::string& s, std::function<void()> act) {
@@ -1395,9 +1701,9 @@ static void bigPlay() {
         txtMid(s, x + 21, 646, 18, kText);
         x += w + 14;
     };
-    if (!login.empty()) wide(5006, IcLive, "Chaîne", [login] { openChan(login); });
-    if (!g_queue.empty()) wide(5050, IcPlay, "Suivante", [] { if (!g_queue.empty()) openFrom(std::vector<Vid>(g_queue), 0); });
-    wide(5041, IcClose, "Arrêter", [] { stopAll(), back(); });
+    if (!login.empty()) wide(5006, IcLive, T("Chaîne"), [login] { openChan(login); });
+    if (!g_queue.empty()) wide(5050, IcPlay, T("Suivante"), [] { if (!g_queue.empty()) openFrom(std::vector<Vid>(g_queue), 0); });
+    wide(5041, IcClose, T("Arrêter"), [] { stopAll(), back(); });
     const bool vf = wd(5030, 960, 618, 280, 56, false, [] {}, [](int d) { g_set.volume = std::clamp(g_set.volume + d * 5, 0, 100), saveSettings(); return true; });
     rbox(960, 618, 280, 56, vf ? 0x2B313DFF : kCard, 28);
     if (vf) ring(956, 614, 288, 64, kAccent, 32, 3);
@@ -1407,8 +1713,8 @@ static void bigPlay() {
     rbox(1016 + 1.5f * g_set.volume - 9, 637, 18, 18, kWhite, 9);
     txtMid(std::to_string(g_set.volume), 1222, 646, 18, kText, 2);
     const std::string k = g_set.keyName;
-    txtMid(g_tvOn ? std::string(g_tvFull ? "Retour ou F : revenir à la télé     " : "Retour : la liste     F : plein écran     ") + k + " : rendre la main, la vidéo continue     " + k + " gardée : tout arrêter"
-                  : g_outTo == Full ? "Retour : le téléphone     F : paysage     " + k + " : fermer" : "Retour : le téléphone     F : plein écran     " + k + " : jouer en regardant     " + k + " gardée : tout arrêter", 640, 700, 15, 0xC3C8D2FF, 1, 0);
+    txtMid(g_tvOn ? std::string(g_tvFull ? T("Retour ou F : revenir à la télé     ") : T("Retour : la liste     F : plein écran     ")) + k + T(" : rendre la main, la vidéo continue     ") + k + T(" gardée : tout arrêter")
+                  : g_outTo == Full ? T("Retour : le téléphone     F : paysage     ") + k + T(" : fermer") : T("Retour : le téléphone     F : plein écran     ") + k + T(" : jouer en regardant     ") + k + T(" gardée : tout arrêter"), 640, 700, 15, 0xC3C8D2FF, 1, 0);
 }
 static void fixPage() {  // pour poser les bords de l'image pile sur ceux de l'écran
     rbox(0, 0, 1280, 720, 0x12151BFF);
@@ -1416,11 +1722,11 @@ static void fixPage() {  // pour poser les bords de l'image pile sur ceux de l'�
     for (int i = 1; i < 9; i++) rbox(0, i * 80.f, 1280, 1, kLine);
     ring(0, 0, 1280, 720, kAccent, 0, 10);
     logo(580, 150, 120);
-    txtMid("Colle le cadre rose aux bords de l'écran", 640, 330, 34, kWhite, 1, 2);
-    txtMid("Flèches : déplacer", 640, 396, 25, kText, 1);
-    txtMid("P et M, ou RB et LB : agrandir, réduire", 640, 436, 25, kText, 1);
-    txtMid("O et L, ou Y et X : seulement la hauteur", 640, 476, 25, kText, 1);
-    txtMid("Entrée ou A : c'est bon, gardé pour toutes les télés de ce modèle", 640, 536, 25, kAccent, 1);
+    txtMid(T("Colle le cadre rose aux bords de l'écran"), 640, 330, 34, kWhite, 1, 2);
+    txtMid(T("Flèches : déplacer"), 640, 396, 25, kText, 1);
+    txtMid(T("P et M, ou RB et LB : agrandir, réduire"), 640, 436, 25, kText, 1);
+    txtMid(T("O et L, ou Y et X : seulement la hauteur"), 640, 476, 25, kText, 1);
+    txtMid(T("Entrée ou A : c'est bon, gardé pour toutes les télés de ce modèle"), 640, 536, 25, kAccent, 1);
 }
 static void drawApp() {
     g_wd.clear();
@@ -1430,6 +1736,7 @@ static void drawApp() {
         if (g_page == Tabs) bigTabs();
         else if (g_page == Type) bigType();
         else if (g_page == Chan) rail(), g_viewBottom = 720, drawChan();
+        else if (g_page == Plist) rail(), g_viewBottom = 720, drawList();
         else bigPlay();
     } else {
         rbox(0, 0, 512, 1024, kBg);
@@ -1442,6 +1749,7 @@ static void drawApp() {
             bottomBar();
         } else if (g_page == Type) drawType();
         else if (g_page == Chan) drawChan(), bottomBar();
+        else if (g_page == Plist) drawList(), bottomBar();
         else drawPlay();
     }
     if (GetTickCount64() < g_noteEnd) {
@@ -1472,13 +1780,13 @@ static void placeKey(DWORD k) {
     else if (k == 'P' || k == VK_ADD || k == PRB) g_aimScale = std::min(6.f, g_aimScale * 1.04f);
     else if (k == 'M' || k == VK_SUBTRACT || k == PLB) g_aimScale = std::max(0.2f, g_aimScale / 1.04f);
     else if (k == VK_RETURN || k == PA) {
-        if (!g_aimOk) return showNotification("ViceTV : vise une télé ou un mur");
+        if (!g_aimOk) return showNotification(T("ViceTV : vise une télé ou un mur"));
         g_tvs.erase(std::remove_if(g_tvs.begin(), g_tvs.end(), [](const Tv& t) { return len(t.c - g_aim.c) < 0.8f; }), g_tvs.end());
         g_tvs.push_back(g_aim), g_tv = (int)g_tvs.size() - 1;
         saveTvs();
         tvLog("télé posée en %.2f %.2f %.2f, %.2f x %.2f m, %s", g_aim.c.x, g_aim.c.y, g_aim.c.z, g_aim.w, g_aim.h, g_aimAuto ? "objet reconnu" : "à la main");
         g_place = false, own(false);
-        showNotification(("ViceTV : image posée. " + g_set.keyName + " pour l'appli").c_str());
+        showNotification((T("ViceTV : image posée. ") + g_set.keyName + T(" pour l'appli")).c_str());
     } else if (k == VK_BACK || k == VK_ESCAPE || k == PB) {
         g_place = false, own(false);
         if (g_tv < 0) g_outTo = InCorner;
@@ -1500,7 +1808,7 @@ static void fixKey(DWORD k) {
     else if (k == 'M' || k == VK_SUBTRACT || k == PLB) a.s /= 1.01f;
     else if (k == 'O' || k == PY_) a.sy *= 1.01f;
     else if (k == 'L' || k == PX_) a.sy /= 1.01f;
-    else if (k == VK_RETURN || k == PA || k == VK_BACK || k == VK_ESCAPE || k == PB) g_fix = false, saveAdj(), note("Image réglée pour ce modèle de télé");
+    else if (k == VK_RETURN || k == PA || k == VK_BACK || k == VK_ESCAPE || k == PB) g_fix = false, saveAdj(), note(T("Image réglée pour ce modèle de télé"));
     placeScreen();
 }
 // Les touches arrivent hors du fil des scripts, où le jeu refuse nos appels : on les range, tick() les traite.
@@ -1508,6 +1816,9 @@ struct KeyEv { DWORD k; bool was, alt, ctrl; std::string text; };
 static std::mutex* g_kmx;
 static std::vector<KeyEv> g_keys;
 static std::atomic<ULONGLONG> g_heldAt{0}, g_padAt{0};
+static std::atomic<DWORD> g_held{0};       // la flèche ou le bouton gardé appuyé
+static std::atomic<ULONGLONG> g_heldFrom{0};
+static std::atomic<bool> g_yDown{false};
 static std::atomic<int> g_padDid{0};  // LB et RB ensemble : 1 relâchées vite
 static void onKey(DWORD k, WORD, BYTE, BOOL, BOOL alt, BOOL was, BOOL up) {
     if (k == (DWORD)g_set.key) { if (up) g_heldAt = 0; else if (!was && k >= VK_F1 && k <= VK_F12) g_heldAt = GetTickCount64(); }
@@ -1517,6 +1828,10 @@ static void onKey(DWORD k, WORD, BYTE, BOOL, BOOL alt, BOOL was, BOOL up) {
         if (lb && rb) { if (!g_padAt) g_padAt = GetTickCount64(); }
         else if (const ULONGLONG t = g_padAt.exchange(0); t && GetTickCount64() - t < 700) g_padDid = 1;
     }
+    const bool dir = (k >= VK_LEFT && k <= VK_DOWN) || (k >= PUp && k <= PRight) || k == PA || k == VK_RETURN;
+    if (dir && !up && !was) g_heldFrom = GetTickCount64(), g_held = k;
+    else if (up && k == g_held) g_held = 0;
+    if (k == PY_) g_yDown = !up;
     if (up) return;
     if (!was) tvWatchKey(k);
     KeyEv e{k, was != 0, alt != 0, (GetKeyState(VK_CONTROL) & 0x8000) != 0, ""};
@@ -1528,6 +1843,7 @@ static void onKey(DWORD k, WORD, BYTE, BOOL, BOOL alt, BOOL was, BOOL up) {
     std::lock_guard<std::mutex> l(*g_kmx);
     if (g_keys.size() < 64) g_keys.push_back(e);
 }
+static bool g_yTap = false;         // Y vient d'être appuyé dans une liste : court ou gardé ?
 static ULONGLONG g_tapAt = 0;       // un premier appui attend peut-être le second
 static void appKey() {
     if (g_place) g_place = false, own(false);
@@ -1535,6 +1851,8 @@ static void appKey() {
     if (g_tvOn) {  // rendre la main au jeu, ou la reprendre : la vidéo, elle, continue
         g_tvFull = false;
         g_ctlAt = GetTickCount64();
+        if (g_remote) return closeApp();
+        if (g_phoneUp && !g_on) return remote();
         if (g_on && !playingNow()) return leaveTv();
         return openApp(!g_on);
     }
@@ -1543,7 +1861,10 @@ static void appKey() {
     else if (g_on) closeApp();
     else if (g_outTo == Land && wide()) openApp(true), g_ctlAt = GetTickCount64(), g_page = Play;
     else if (!g_phoneUp && tvAhead(tv)) enterTv(tv);
-    else openApp(true);
+    else {
+        openApp(true);
+        if (playingNow() && g_page != Play && g_page != Type) go(Play, 5000);
+    }
 }
 static void handleKey(const KeyEv& e) {
     const DWORD k = e.k;
@@ -1568,18 +1889,19 @@ static void handleKey(const KeyEv& e) {
         if (g_fix) g_fix = false, saveAdj();
         if (g_focus) unfocus();
         if (!g_on) return;
-        if (!g_tvOn) return closeApp();
+        if (!g_tvOn || g_remote) return closeApp();
         return playingNow() ? openApp(false) : leaveTv();
     }
     if (g_place) return placeKey(k);
     if (g_fix) return fixKey(k);
     if (g_on && !was && g_page == Play && (k == 'F' || k == PY_) && g_player->state() != PS::Idle && g_outTo != OnTv) {
         g_ctlAt = GetTickCount64();
+        if (g_remote) return pauseFlip();
         if (g_tvOn) g_tvFull = !g_tvFull;
         else setOut(g_outTo == Full ? Land : Full);
         return;
     }
-    if ((g_tvOn || wide()) && g_on && g_page == Play) {
+    if (((g_tvOn && !g_remote) || wide()) && g_on && g_page == Play) {
         const bool up = controlsUp();
         g_ctlAt = GetTickCount64();
         if (!up && k != VK_BACK && k != VK_ESCAPE && k != PB) {  // la première touche montre les boutons
@@ -1600,7 +1922,7 @@ static void handleKey(const KeyEv& e) {
         return;
     }
     if (!g_on) {
-        if (k == PY_ && !was && g_phoneUp && !phoneTileLanded() && phoneOnHome()) openApp(true);  // sans icône, la barre du bas
+        if (k == PY_ && !was && g_phoneUp && !phoneTileLanded() && phoneOnHome()) g_tvOn ? remote() : openApp(true);  // sans icône, la barre du bas
         return;
     }
     if (k == VK_UP || k == PUp) move(0, -1);
@@ -1623,8 +1945,10 @@ static void handleKey(const KeyEv& e) {
             if (!e.text.empty() && g_text.size() < 100) g_text += e.text, suggestSoon(), focusOn(3000);
         }
     } else if (k == VK_RETURN && !was) accept();
-    else if ((k == PY_ || k == VK_SPACE) && !was && g_page != Play && g_player->state() == PS::Playing) g_player->setPaused(!g_player->paused());
-    else if ((k == PX_ || k == VK_DELETE) && !was && g_page != Play && g_tab != TabFav && playingNow()) stopAll(), g_fid = 0, note("Vidéo arrêtée", 1800);
+    else if (k == PY_ && !was && g_page != Play && playingNow()) g_yTap = true;
+    else if (k == 'F' && !was && g_page != Play && playingNow()) go(Play, 5000);
+    else if (k == VK_SPACE && !was && g_page != Play && g_player->state() == PS::Playing) g_player->setPaused(!g_player->paused());
+    else if ((k == PX_ || k == VK_DELETE) && !was && g_page != Play && g_tab != TabFav && playingNow()) stopAll(), g_fid = 0, note(T("Vidéo arrêtée"), 1800);
     else if ((k == VK_BACK || k == VK_ESCAPE) && !was) back();
     else if ((k == VK_DELETE || k == PX_) && !was) {  // un favori de plus ou de moins, depuis une liste
         if (g_page == Tabs && g_tab == TabFav) {
@@ -1784,21 +2108,29 @@ static int nameLayer() {
 static int hintLayer() {
     static int l = 0;
     static std::string key;
-    if (l && key == g_set.keyName) return l;
-    key = g_set.keyName;
+    if (l && key == g_set.keyName + T("Langue")) return l;
+    key = g_set.keyName + T("Langue");
     g_ox = g_oy = 0, g_ow = g_oh = 1;
     l = layerBegin(l);
     rbox(28, 936, 456, 66, 0x0E1015F2, 33);
     logo(37, 945, 48);
     txtMid("ViceTV", 98, 969, 25, kWhite, 0, 2);
-    txtMid("Y  ou  " + g_set.keyName, 462, 969, 20, kGrey, 2);
+    txtMid((g_lang ? "Y  or  " : "Y  ou  ") + g_set.keyName, 462, 969, 20, kGrey, 2);
     layerEnd();
     return l;
+}
+static Mur wall() { return {g_liveModel, gv(g_raw.c), gv(g_raw.n)}; }
+static void newBody() {  // l'image est passée sur une autre télé, à la même place : on remesure son écran
+    Entity e;
+    if (!ecranCorps(e) || !e.valid()) return;
+    GameTv t = g_gtv;
+    t.entity = e, t.hasEntity = true;
+    if (findScreen(t)) placeScreen();
 }
 static void enterTv(const GameTv& tv) {
     if (g_tvOn) return;
     g_gtv = tv, g_gtv.movieOn = tv.movie >= 0;
-    if (!findScreen(tv)) return note("L'écran de cette télé n'a pas été trouvé");
+    if (!findScreen(tv)) return note(T("L'écran de cette télé n'a pas été trouvé"));
     placeScreen();
     g_tvOn = true, g_liveOk = true, g_fix = false, g_outTo = OnGame;
     unfocus();
@@ -1806,36 +2138,57 @@ static void enterTv(const GameTv& tv) {
     tvWatchMute(true);
     tvWatchHold(&g_gtv);  // plus de programme derrière
     ecranLumiere(g_set.light);
-    g_ecran = g_set.inside && ecranOuvre(g_gtv) ? Ecran::Essai : Ecran::Non;
+    g_ecran = g_set.inside && ecranOuvre(g_gtv, wall()) ? Ecran::Essai : Ecran::Non;
+    if (g_ecran == Ecran::Essai && ecranNeuve()) showNotification((std::string(T("ViceTV : ")) + T("Réglage de cette télé, un instant…")).c_str());
     openApp(true);
     g_dirty = true;
     tvLog("ViceTV passe à la télé (Homestead %d)", tv.homestead);
 }
-static void leaveTv() {
+static void leaveTv(bool keep) {  // KEEP : la vidéo continue sur le téléphone
     if (!g_tvOn) return;
-    g_tvOn = g_fix = false;
+    const bool phone = keep && g_remote;
+    g_tvOn = g_fix = g_remote = g_tvFull = false;
     ecranFerme(g_gtv), g_ecran = Ecran::Non;
     tvWatchHold(nullptr);
-    stopAll();
-    tabTo(g_tab);
+    if (phone) unfocus(), g_outTo = OnPhone, g_vserial = 0, g_wantId = 5000, g_dirty = true;
+    else stopAll(), tabTo(g_tab);
     tvWatchMute(false);
-    openApp(false);
+    openApp(phone);
     viewUi(nullptr), viewSet(View{});
-    tvLog("ViceTV quitte la télé");
+    tvLog("ViceTV quitte la télé%s", phone ? " pour le téléphone" : "");
+}
+static bool isTv(uint64_t model) {  // toutes les télés du jeu, prop_am_tv_01a à 11a
+    static const uint64_t models[] = {0x7B6178E02AEE5083ull, 0x1B1AAAA8EC59CBB0ull, 0x962977A7F240E27Aull, 0x19215DB8D4AB6AAEull, 0xF382DB93570459FFull, 0x3E75232CF60C981Full, 0x43B64B295D4236E7ull,
+                                      0x5379173911241AC2ull, 0x5E8929157760868Eull, 0xD7D2BDD6378113FEull, 0xEE565D7A35A64654ull, 0xB7E81CB83D1F4CC7ull, 0xA19E723408A2E419ull, 0x9206695734D015F7ull,
+                                      0x739C36B7E3ABD74Bull, 0x420EB3A4618FF6F8ull, 0x7591E9E29B7AEB4Aull, 0x2EDB4C399C8BFAD6ull, 0x672C237754F9D0FFull};
+    return std::find(std::begin(models), std::end(models), model) != std::end(models);
 }
 // Une télé juste devant le joueur, allumée ou pas : celle du jeu, de Homestead, ou une posée avec Kerosene
 static bool tvAhead(GameTv& tv) {
-    static const uint64_t models[] = {0x7B6178E02AEE5083ull, 0x19215DB8D4AB6AAEull, 0x3E75232CF60C981Full, 0x43B64B295D4236E7ull, 0x5379173911241AC2ull, 0xD7D2BDD6378113FEull,
-                                      0xEE565D7A35A64654ull, 0x9206695734D015F7ull, 0x420EB3A4618FF6F8ull, 0x2EDB4C399C8BFAD6ull, 0x962977A7F240E27Aull};
     if (tvWatchNow(tv)) return true;
     const Cam c = gameCam();
     V3 hit, nrm;
     Entity e;
     if (!probe(c.pos + c.fwd * 0.2f, c.pos + c.fwd * 9, hit, nrm, e) || len(hit - playerPos()) > 4.5f) return false;
-    const uint64_t m = modelOf(e);
-    if (std::find(std::begin(models), std::end(models), m) == std::end(models)) return false;
+    if (!isTv(modelOf(e))) return false;
     tv = GameTv{}, tv.entity = e, tv.hasEntity = true, tv.movie = -1;
     return true;
+}
+static bool tvNearby(GameTv& tv) {  // devant le joueur, sinon la plus proche de la pièce
+    if (tvAhead(tv)) return true;
+    static std::vector<Entity> all(4096);
+    const int n = worldGetAll(VH_WORLD_OBJECTS, all.data(), (int)all.size());
+    const V3 me = playerPos();
+    const Cam c = gameCam();
+    float best = 1e9f;
+    for (int i = 0; i < std::min<int>(n, (int)all.size()); i++) {
+        if (!isTv(modelOf(all[i]))) continue;
+        const V3 p = v3(ENTITY::GET_ENTITY_COORDS(all[i], FALSE)), d = p - me;
+        if (len(d) > 9 || fabsf(d.z) > 3) continue;
+        const float k = len(d) * (dot(norm(p - c.pos), c.fwd) > 0.5f ? 1 : 2);  // celle qu'on regarde d'abord
+        if (k < best) best = k, tv = GameTv{}, tv.entity = all[i], tv.hasEntity = true, tv.movie = -1;
+    }
+    return best < 1e9f;
 }
 // Un mur ou un meuble devant l'écran ? Cinq points, un par image du jeu.
 static bool inView(const Tv& t, const Cam& cam) {
@@ -1862,6 +2215,17 @@ static uint64_t sign(const std::vector<Cmd>& v) {  // la même image que la dern
     }
     return h;
 }
+static void remoteScreen(PS st) {  // la télé pendant qu'on choisit sur le téléphone
+    if (st == PS::Resolving || st == PS::Buffering) {
+        pic(g_cur.thumb, 0, 0, 1280, 720, 0, 0x0B0D11FF);
+        rbox(0, 0, 1280, 720, 0x00000098);
+        spinner(640, 340, 44);
+        return;
+    }
+    rbox(0, 0, 1280, 720, kBg);
+    logo(570, 220, 140);
+    txtMid(st == PS::Error ? g_player->error() : st == PS::Ended ? endText() : std::string(T("Choisis une vidéo sur ton téléphone")), 640, 430, 30, kText, 1);
+}
 // ViceTV sur une télé du jeu : une chaîne de plus, juste après celle qu'on quitte
 static void gameTv() {
     static ULONGLONG painted = 0, sawIt = 0;
@@ -1879,18 +2243,28 @@ static void gameTv() {
     }
     if (far_ > 25) return leaveTv();
     // jamais de touches prises par une appli qu'on ne voit pas
+    if (g_remote) sawIt = now;
     if (g_on && now - sawIt > 2500) {
         tvLog("télé hors de vue : touches rendues au jeu");
         if (!playingNow()) return leaveTv();
         openApp(false);
-        showNotification((g_set.keyName + " : reprendre ViceTV. Garde-la appuyée pour tout arrêter").c_str());
+        showNotification((g_set.keyName + T(" : reprendre ViceTV. Garde-la appuyée pour tout arrêter")).c_str());
     }
 
     const PS st = g_player->state();
-    const bool video = (st == PS::Playing || st == PS::Ended) && g_page == Play && !g_fix;
-    const bool hidden = !g_on && video && st == PS::Playing;  // le joueur a repris la main : que la vidéo
+    const bool video = (st == PS::Playing || st == PS::Ended) && (g_page == Play || g_remote) && !g_fix;
+    const bool hidden = (!g_on || g_remote) && video && st == PS::Playing;  // le joueur a repris la main : que la vidéo
     const bool gliding = fabsf(g_scrollTo - g_scroll) > 0.5f || fabsf(g_chipTo - g_chipX) > 0.5f;
-    if (!hidden && (now - painted >= 33) && (g_dirty || gliding || now - painted >= 80)) {
+    if (!hidden && g_remote) {  // rien ne tourne : un écran d'attente, sans menu
+        if (now - painted >= 80) {
+            painted = now;
+            g_big = true, g_cmd.clear();
+            remoteScreen(st);
+            g_big = false;
+            const uint64_t s = sign(g_cmd);
+            if (s != shown) shown = s, canvasSubmit(std::vector<Cmd>(g_cmd));
+        }
+    } else if (!hidden && (now - painted >= 33) && (g_dirty || gliding || now - painted >= 80)) {
         painted = now, g_dirty = false;
         g_scroll += (g_scrollTo - g_scroll) * 0.45f, g_chipX += (g_chipTo - g_chipX) * 0.45f;
         if (!gliding) g_scroll = g_scrollTo, g_chipX = g_chipTo;
@@ -1903,7 +2277,7 @@ static void gameTv() {
     if (g_ecranAgain) {  // changé dans les réglages
         g_ecranAgain = false;
         if (g_ecran != Ecran::Non) ecranFerme(g_gtv), g_ecran = Ecran::Non;
-        if (g_set.inside && ecranOuvre(g_gtv)) g_ecran = Ecran::Essai;
+        if (g_set.inside && ecranOuvre(g_gtv, wall())) g_ecran = Ecran::Essai;
     }
     const Cam cam = gameCam();
     cams.push_back(cam);
@@ -1917,9 +2291,21 @@ static void gameTv() {
         V3 c[4];
         const bool see = inView(g_live, cam);
         if (see) cornersOf(g_live, c), project(cam, c, clip);
-        g_ecran = ecranTick(see && !big ? clip : nullptr, g_aspect);
+        g_ecran = ecranTick(see && !big ? clip : nullptr, g_aspect, g_phoneUp, [&](float u, float v) {  // ce point de l'écran est-il dégagé ?
+            const V3 p = (c[0] * (1 - u) + c[1] * u) * (1 - v) + (c[2] * (1 - u) + c[3] * u) * v, d = p - cam.pos, me = playerPos();
+            const V3 off = cam.pos - me;
+            const bool own = off.x * off.x + off.y * off.y < 0.36f;  // vue à la première personne
+            if (!own) for (int i = 1; i < 12; i++) {  // le joueur, dos à la caméra
+                const V3 q = cam.pos + d * (i / 12.f) - me;
+                if (q.x * q.x + q.y * q.y < 0.16f && fabsf(q.z) < 1.1f) return false;
+            }
+            V3 hit, nrm;
+            Entity e;
+            return !probe(cam.pos, p, hit, nrm, e) || len(hit - p) < 0.35f;
+        });
+        newBody();
         ecranImage(video ? f : nullptr, hidden ? nullptr : canvasFrame());
-        if (g_ecran == Ecran::Rate) note("Image posée par-dessus la télé");
+        if (g_ecran == Ecran::Rate) note(T("Image posée par-dessus la télé"));
     }
     if (big) {
         sawIt = now;
@@ -1991,6 +2377,109 @@ static void wideTick(const FrameP& f, ULONGLONG now) {
     const float vol = g_set.volume / 100.f;
     g_player->setVolume(vol * vol);
 }
+// La vidéo d'après : la suite de la liste, ou à défaut le mix que YouTube propose à partir de celle-ci.
+static bool peekNext(std::vector<Vid>& q, size_t& at) {
+    q = g_queue;
+    for (at = 0; at < q.size(); at++) if (q[at].kind != 1 && q[at].kind != 5) return true;
+    if (g_cur.kind != 0) return false;
+    auto b = listBox("RD" + g_cur.id);
+    std::lock_guard<std::mutex> l(b->mx);
+    q = b->v;
+    for (at = 0; at < q.size(); at++) if (!watched(q[at]) && q[at].id != g_cur.id) return true;
+    for (at = 0; at < q.size(); at++) if (q[at].id != g_cur.id) return true;
+    return false;
+}
+static void backToVideo() {  // la page de ce qui passe en ce moment
+    if (g_player->state() == PS::Idle || g_page == Play) return;
+    go(Play, 5000);
+}
+static void heldTick(PS st, ULONGLONG now) {  // ce que fait une touche gardée appuyée
+    static ULONGLONG last = 0, step = 0, yAt = 0;
+    const double dt = last ? std::min<double>((now - last) / 1000.0, 0.1) : 0;
+    last = now;
+    const DWORD k = g_held;
+    const double held = k ? (now - g_heldFrom) / 1000.0 : 0;
+    const bool ok = g_on && !g_place && !g_fix && !g_focus;
+    int dx = k == VK_LEFT || k == PLeft ? -1 : k == VK_RIGHT || k == PRight ? 1 : 0;
+    const int dy = k == VK_UP || k == PUp ? -1 : k == VK_DOWN || k == PDown ? 1 : 0;
+    const bool enter = k == PA || k == VK_RETURN;
+    const bool player = ok && g_page == Play && st == PS::Playing && !g_player->live() && g_player->duration() > 0;
+    if (enter) dx = g_fid == 5003 ? -1 : g_fid == 5004 ? 1 : 0;  // les boutons -10 et +10 gardés
+    if (player && dx && held > 0.4 && (enter || g_fid != 5030)) {
+        if (g_scrub < 0) {
+            g_scrub = g_player->position();
+            if (!enter) focusOn(5001);
+        }
+        g_scrubDir = dx, g_resumed = 0;
+        // 15 secondes par seconde, le double à chaque seconde ; une longue vidéo se traverse en une douzaine de secondes au plus vite
+        const double d = g_player->duration(), rate = std::min(15 * std::pow(2.0, held - 0.4), std::max(60.0, d / 10));
+        g_scrub = std::clamp(g_scrub + dx * rate * dt, 0.0, std::max(0.0, d - 3));
+        g_ctlAt = now, g_dirty = true;
+    } else if (g_scrub >= 0) {
+        const double to = g_scrub;
+        g_scrub = -1, g_ctlAt = now, g_dirty = true;
+        if (player || (g_player->state() == PS::Playing && !g_player->live())) g_player->seek(to), tvLog("avance rapide jusqu'à %.0f s", to);
+    } else if (ok && (dx || dy) && !enter && held > 0.42 && now - step > (held > 1.6 ? 70u : 120u)) {  // les listes défilent
+        step = now, g_dirty = true;
+        const bool side = dx && g_page != Play && g_page != Type && g_tab == TabSet && g_page == Tabs;
+        const Page p = g_page;
+        const Tab t = g_tab;
+        if (!side) {
+            const uint32_t was = g_fid;
+            if (dx && g_page != Type) {  // de côté, on ne change pas d'onglet en rafale
+                for (auto& w : g_wd) if (w.id == was && w.scroll && !g_big) return;
+            }
+            bool list = false, still = false;
+            for (auto& w : g_wd) list |= w.id == was && w.scroll;
+            move(dx, dy);
+            for (auto& w : g_wd) still |= w.id == g_fid && w.scroll;
+            if (list && !still) g_held = 0, focusOn(was);  // au bout de la liste, on s'arrête
+        }
+        if (p != g_page || t != g_tab) g_held = 0;
+    }
+    // Y dans une liste : un appui revient à la vidéo, gardé il fait pause
+    if (g_yTap) {
+        if (!yAt) yAt = now;
+        const bool list = g_on && g_page != Play && g_page != Type;
+        if (!list) g_yTap = false, yAt = 0;
+        else if (!g_yDown) g_yTap = false, yAt = 0, backToVideo(), g_dirty = true;
+        else if (now - yAt > 450) g_yTap = false, yAt = 0, pauseFlip();
+    }
+}
+static void chainTick(PS st, ULONGLONG now) {
+    static PS was = PS::Idle;
+    static ULONGLONG kept = 0, looked = 0;
+    static bool onPlay = false;
+    if (st == PS::Playing && now - kept > 2000) {
+        static int n = 0;
+        kept = now, keepPlace(++n % 8 == 0);  // sur le disque toutes les 16 secondes
+    }
+    const bool can = g_set.chain && !g_player->live() && g_cur.kind != 1;
+    if (st == PS::Playing && can && g_player->duration() > 0 && g_player->duration() - g_player->position() < 40 && now - looked > 250) {
+        looked = now;  // elle se prépare pendant les dernières secondes : pas d'attente entre les deux
+        std::vector<Vid> q;
+        size_t at;
+        if (peekNext(q, at)) resolveAhead(q[at], g_set.quality);
+    }
+    if (st == PS::Ended && was != PS::Ended) {
+        keepPlace(true);
+        onPlay = g_on && g_page == Play;
+        g_nextAt = can ? now + 5000 : 0, g_dirty = true;
+    }
+    was = st;
+    if (st != PS::Ended) { if (g_nextAt) g_nextAt = 0; return; }
+    if (!g_nextAt) return;
+    if (onPlay && (!g_on || g_page != Play) && !g_tvOn && !wide()) { g_nextAt = 0; return; }  // parti voir ailleurs
+    if (onPlay && g_on && g_page != Play) { g_nextAt = 0; return; }
+    static ULONGLONG drawn = 0;
+    if (now - drawn > 250) drawn = now, g_dirty = true;
+    std::vector<Vid> q;
+    size_t at;
+    if (!peekNext(q, at)) { if (now > g_nextAt) g_nextAt = 0, g_dirty = true; return; }
+    if (now < g_nextAt) return resolveAhead(q[at], g_set.quality);
+    tvLog("enchaînement : %s", q[at].id.c_str());
+    playFrom(q, at, g_page != Play);
+}
 static void tick() {
     static ULONGLONG draw = 0, phoneSince = 0, phoneSeen = 0;
     static int appLayer = 0, panelLayer = 0, up = 0;
@@ -2014,7 +2503,7 @@ static void tick() {
         g_place = g_fix = false;
         if (g_tvOn) leaveTv();
         else stopAll(), tabTo(g_tab), openApp(false);
-        showNotification("ViceTV : tout est arrêté");
+        showNotification(T("ViceTV : tout est arrêté"));
     }
     if (g_tapAt && now - g_tapAt > 320 && !g_heldAt) g_tapAt = 0, appKey();  // pas de second appui : l'appli
     if (g_on || !playingNow()) g_padAt = 0, g_padDid = 0;  // dans l'appli, ces boutons changent d'onglet
@@ -2023,21 +2512,22 @@ static void tick() {
         g_padAt = 0;
         if (g_tvOn) leaveTv();
         else stopAll(), tabTo(g_tab);
-        showNotification("ViceTV : vidéo arrêtée");
+        showNotification(T("ViceTV : vidéo arrêtée"));
     }
     hush();
     phoneTick();
+    heldTick(g_player->state(), now), chainTick(g_player->state(), now), tellVersion();
     gameTv();
     const bool wasUp = g_phoneUp;
     g_phoneUp = phoneScreenOpen();
     if (g_phoneUp && !wasUp) phoneSince = now;
     if (g_phoneUp) phoneSeen = now;
     static bool onPhone = false;  // ouverte sur le téléphone : elle se range avec lui
-    if (!g_on || g_tvOn) onPhone = false;
+    if (!g_on || (g_tvOn && !g_remote)) onPhone = false;
     else if (g_phoneUp) onPhone = true;
     else if (onPhone && now - phoneSeen > 600) closeApp();
-    if (phoneTileChosen() && g_phoneUp && !g_on && !g_place && !g_focus && !g_tvOn) openApp(true), g_dirty = true;
-    resolverWarm(g_on || phoneTileFocused() || (g_openedAt && now - g_openedAt < 60000), g_set.quality);
+    if (phoneTileChosen() && g_phoneUp && !g_on && !g_place && !g_focus) g_tvOn ? remote() : openApp(true), g_dirty = true;
+    resolverWarm(g_on ? 3 : g_phoneUp || g_tvOn || g_place || g_focus || st != PS::Idle || (g_openedAt && now - g_openedAt < 60000) ? 1 : 0, g_set.quality);
     if (g_on) g_openedAt = now;
     netImagePump();
 
@@ -2046,7 +2536,10 @@ static void tick() {
         for (auto& w : g_wd) if (w.id == g_fid) {
             const uint32_t k = g_fid - 4000;  // le même ordre que l'écran des favoris
             std::vector<Vid> v = g_favShown;
-            if (k < v.size()) toggleFav(v[k]);
+            if (k < v.size() && g_favChip == 1) {
+                g_watched.erase(std::remove_if(g_watched.begin(), g_watched.end(), [&](const Watched& x) { return x.v.kind == v[k].kind && x.v.id == v[k].id; }), g_watched.end());
+                saveWatched(), note(T("Retiré de l'historique"));
+            } else if (k < v.size()) toggleFav(v[k]);
             break;
         }
     }
@@ -2085,12 +2578,12 @@ static void tick() {
             layer = layerBegin(layer);
             rbox(0, 0, 512, 1024, kBg);
             logo(196, 330, 120);
-            txtMid(g_outTo == Full ? "Lecture en plein écran" : "Lecture en paysage", 256, 510, 26, kText, 1);
-            txtMid("Retour : revenir ici", 256, 556, 18, kGrey, 1, 0);
+            txtMid(g_outTo == Full ? T("Lecture en plein écran") : T("Lecture en paysage"), 256, 510, 26, kText, 1);
+            txtMid(T("Retour : revenir ici"), 256, 556, 18, kGrey, 1, 0);
             layerEnd();
         }
         if (g_phoneUp) want = layer;
-    } else if (g_on && !g_tvOn) {
+    } else if (g_on && (!g_tvOn || g_remote)) {
         const bool phone = g_phoneUp || onPhone;
         const bool gliding = fabsf(g_scrollTo - g_scroll) > 0.5f || fabsf(g_chipTo - g_chipX) > 0.5f;
         if (g_dirty || gliding || now >= draw) {
@@ -2132,8 +2625,8 @@ static void tick() {
         g_ox = 0.5f - 0.26f, g_ow = 0.52f, g_oy = 0.035f, g_oh = 0.52f * g_aspect * 2;  // même échelle en largeur et en hauteur
         rbox(0, 0, 512, 62, 0x0E1015E6, 14);
         logo(12, 12, 38);
-        txt(!g_aimOk ? "Vise une télé ou un mur" : g_aimAuto ? "Télé trouvée : l'image prend sa taille" : "Vise le milieu de l'écran de la télé", 62, 7, 17, kWhite);
-        txt("Entrée / A : poser    P et M / RB et LB : taille    Flèches : déplacer    Retour / B : annuler", 62, 33, 10.5f, kGrey, 0, 0);
+        txt(!g_aimOk ? T("Vise une télé ou un mur") : g_aimAuto ? T("Télé trouvée : l'image prend sa taille") : T("Vise le milieu de l'écran de la télé"), 62, 7, 17, kWhite);
+        txt(T("Entrée / A : poser    P et M / RB et LB : taille    Flèches : déplacer    Retour / B : annuler"), 62, 33, 10.5f, kGrey, 0, 0);
         return;
     }
 
@@ -2144,7 +2637,7 @@ static void tick() {
         const float d = len(playerPos() - t.c);
         if (d > 30) {  // parti : inutile de continuer à décoder
             stopAll();
-            showNotification("ViceTV : tu es loin de la télé, lecture arrêtée");
+            showNotification(T("ViceTV : tu es loin de la télé, lecture arrêtée"));
             return;
         }
         if (!g_focus) vol *= std::clamp(1 - (d - 3) / 17, 0.f, 1.f);
@@ -2180,11 +2673,19 @@ static void scriptMain() {
     keyboardHandlerRegister(&onKey);
     phoneStart();
     tvWatchStart();
-    inputClaim(g_mod, "ViceTV", &g_set.key, 1, "ouvrir ViceTV");
+    inputClaim(g_mod, "ViceTV", &g_set.key, 1, T("ouvrir ViceTV"));
     if (!screenStart()) tvLog("l'image du jeu n'est pas accessible : pas d'affichage sur la télé");
-    if (GetFileAttributesW(g_paths.ytdlp.c_str()) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(g_paths.ffmpeg.c_str()) == INVALID_FILE_ATTRIBUTES)
-        showNotification("ViceTV : il manque yt-dlp ou ffmpeg dans mods\\ViceTV\\tools");
-    tvLog("ViceTV 2.5, créé par xolde, prêt : %s ouvre l'appli, %dp, %d favoris, %d télés", g_set.keyName.c_str(), g_set.quality, (int)g_fav.size(), (int)g_tvs.size());
+    const bool toUnpack = GetFileAttributesW((g_paths.tools + L"\\yt-dlp.zip").c_str()) != INVALID_FILE_ATTRIBUTES;
+    if ((!toUnpack && GetFileAttributesW(ytdlpPath().c_str()) == INVALID_FILE_ATTRIBUTES) || GetFileAttributesW(g_paths.ffmpeg.c_str()) == INVALID_FILE_ATTRIBUTES)
+        showNotification(T("ViceTV : il manque yt-dlp ou ffmpeg dans mods\\ViceTV\\tools"));
+    ytdlpUnpack();
+    {
+        Vid v;
+        for (auto& w : g_watched) if (w.v.kind == 0) { v = w.v; break; }
+        resolvePrepare(v, g_set.quality);
+    }
+    checkVersion();
+    tvLog("ViceTV %s (%s), créé par xolde, prêt : %s ouvre l'appli, %dp, %d favoris, %d télés", kVersion, g_lang ? "anglais" : "français", g_set.keyName.c_str(), g_set.quality, (int)g_fav.size(), (int)g_tvs.size());
     for (;;) {
         g_beat = GetTickCount64();
         tick();
@@ -2203,13 +2704,13 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         d = d.substr(0, d.find_last_of(L"\\/"));
         g_paths.dir = d + L"\\ViceTV";
         g_paths.tools = g_paths.dir + L"\\tools";  // les nôtres, sinon ceux du mod radio
-        if (GetFileAttributesW((g_paths.tools + L"\\yt-dlp.exe").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW((d + L"\\gta6-custom-radio\\tools\\yt-dlp.exe").c_str()) != INVALID_FILE_ATTRIBUTES)
+        if (GetFileAttributesW((g_paths.tools + L"\\yt-dlp.exe").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW((g_paths.tools + L"\\yt-dlp.zip").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW((g_paths.tools + L"\\yt-dlp").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW((d + L"\\gta6-custom-radio\\tools\\yt-dlp.exe").c_str()) != INVALID_FILE_ATTRIBUTES)
             g_paths.tools = d + L"\\gta6-custom-radio\\tools";
         g_paths.ytdlp = g_paths.tools + L"\\yt-dlp.exe", g_paths.ffmpeg = g_paths.tools + L"\\ffmpeg.exe";
         CreateDirectoryW(g_paths.dir.c_str(), nullptr);
         CreateDirectoryW((g_paths.dir + L"\\cache").c_str(), nullptr);
         g_player = new Player, g_sug = new Suggest, g_kmx = new std::mutex;
-        loadSettings(), loadFav(), loadTvs(), loadAdj();
+        loadSettings(), loadFav(), loadWatched(), loadTvs(), loadAdj();
         for (auto& l : split(readAll(g_paths.dir + L"\\chaines.txt"), "\n")) if (goodChannel(trim(l)) && g_seenChans.size() < 12) g_seenChans.push_back(trim(l));
         for (auto& l : split(readAll(g_paths.dir + L"\\recherches.txt"), "\n")) if (!trim(l).empty() && g_history.size() < 8) g_history.push_back(trim(l));
         saveSettings();

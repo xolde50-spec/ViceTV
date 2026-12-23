@@ -78,6 +78,15 @@ def _(x):
 def _(x): x.arc(12,13,7.4,-math.pi*.5,math.pi*1.2); x.stroke(); poly(x,[(12.6,1.6),(7.6,5.6),(12.6,9.6)]); x.fill()
 @ic('Down')
 def _(x): x.set_line_width(2.4); x.move_to(5.5,9); x.line_to(12,15.5); x.line_to(18.5,9); x.stroke()
+@ic('Globe')
+def _(x):
+    x.arc(12,12,9,0,7); x.stroke(); x.move_to(3,12); x.line_to(21,12); x.stroke()
+    x.save(); x.translate(12,12); x.scale(.45,1); x.arc(0,0,9,0,7); x.restore(); x.stroke()
+@ic('Shuffle')
+def _(x):
+    for a,b in((7,17),(17,7)):
+        x.move_to(3,a); x.line_to(6.5,a); x.curve_to(11,a,12,b,16.5,b); x.line_to(19.5,b); x.stroke()
+    for y in(7,17): poly(x,[(18,y-3),(22,y),(18,y+3)]); x.fill()
 # l'icône du téléphone : un rond, une télé et un triangle de lecture, 128 x 128 RGBA
 N=128; Q=4
 s=c.ImageSurface(c.FORMAT_ARGB32,N*Q,N*Q); x=c.Context(s); x.scale(N*Q/100,N*Q/100)

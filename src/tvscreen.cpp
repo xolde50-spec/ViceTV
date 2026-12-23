@@ -2,14 +2,19 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
 #include "assets.h"
 #include "main.h"
 #include "natives.h"
 
 extern HMODULE g_mod;
 namespace {
-constexpr int kW = 1280, kH = 722;  // une taille que le jeu n'emploie pas : c'est à elle qu'on reconnaît notre surface
+constexpr int kW = 1280, kH = 1082;  // une taille que le jeu n'emploie pas : c'est à elle qu'on reconnaît notre surface
 constexpr uint64_t kAllocate = 0x1C97BB4B57671734ull, kFree = 0xB349B42239365CDFull, kBind = 0x8322B5196D98C143ull, kUnbind = 0x6CEAB8DEDA79634Dull;
+constexpr uint64_t kLight = 0xB89B3E498232E254ull;  // allume l'écran d'une télé : éteinte, elle ne montre rien, quoi qu'on y pose (vu dans Homestead)
 bool g_good = false;                 // déjà contrôlée une fois
 int g_id = -1;                      // la surface, pour le jeu
 std::atomic<ID3D12Resource*> g_rt{nullptr};
@@ -90,13 +95,17 @@ std::atomic<float> g_gamma{1};
 std::vector<uint32_t> g_px;         // RGBA, prête à copier
 uint64_t g_pxSerial = 0;
 inline uint32_t swap(uint32_t p) { return 0xFF000000u | (p & 0x00FF00) | (p >> 16 & 255) | (p & 255) << 16; }
+// Une télé agrandie par le jeu ne montre que le bas de sa surface, étiré en hauteur : agrandie 1,8 fois, les 55 % du bas
+// (mesuré sur une photo du jeu). On dessine donc tout dans cette partie, et l'image retrouve ses proportions.
+std::atomic<float> g_grow{1};
 void compose(const FrameP& v, const FrameP& u, int splash, std::vector<uint32_t>& out) {
     out.resize(size_t(kW) * kH);
+    const int top = g_grow > 1.001f ? std::clamp(int(std::lround(kH * (1 - 1 / g_grow))), 0, kH - 200) : 0, rows = kH - top;  // la partie visible
     if (splash) {
         for (int y = 0; y < kH; y++) for (int x = 0; x < kW; x++) out[size_t(y) * kW + x] = ((x < kW / 2) == (splash == 1)) ? 0xFF8C66FFu : 0xFF120D0Cu;
-        const int s = 220, x0 = (kW - s) / 2, y0 = (kH - s) / 2;
-        for (int y = 0; y < s; y++) for (int x = 0; x < s; x++) {
-            const unsigned char* c = &kAppIcon[(y * 128 / s * 128 + x * 128 / s) * 4];
+        const int s = 220, sy = s * rows / 720, x0 = (kW - s) / 2, y0 = top + (rows - sy) / 2;
+        for (int y = 0; y < sy; y++) for (int x = 0; x < s; x++) {
+            const unsigned char* c = &kAppIcon[(y * 128 / sy * 128 + x * 128 / s) * 4];
             uint32_t& d = out[size_t(y0 + y) * kW + x0 + x];
             const int a = c[3];
             uint32_t o = 0xFF000000u;
@@ -105,9 +114,9 @@ void compose(const FrameP& v, const FrameP& u, int splash, std::vector<uint32_t>
         }
         return;
     }
-    // 720 lignes utiles, une de garde en haut et en bas
+    // une ligne de garde en haut et en bas ; au-dessus de la partie visible, rien
     auto mix = [](uint32_t p, uint32_t q, uint32_t w) { return ((((p & 0xFF00FF) * (256 - w) + (q & 0xFF00FF) * w) >> 8) & 0xFF00FF) | ((((p >> 8) & 0xFF00FF) * (256 - w) + ((q >> 8) & 0xFF00FF) * w) & 0xFF00FF00); };
-    static std::vector<uint32_t> row[2], out1(kW);
+    static std::vector<uint32_t> row[2], out1(kW), out2(kW);
     int have[2] = {-1, -1};
     auto across = [&](int y) -> const uint32_t* {  // une ligne de la vidéo, étirée en largeur ; les deux dernières sont gardées
         const int k = y & 1;
@@ -122,18 +131,26 @@ void compose(const FrameP& v, const FrameP& u, int splash, std::vector<uint32_t>
         }
         return row[k].data();
     };
-    for (int y = 0; y < kH; y++) {
-        const int l = std::clamp(y - 1, 0, 719);
+    const int n = rows - 2;
+    if (top > 2) std::fill(out.begin(), out.begin() + size_t(top - 2) * kW, 0xFF000000u);
+    for (int y = std::max(0, top - 2); y < kH; y++) {
+        const int l = std::clamp(y - top - 1, 0, n - 1);
         const uint32_t* rv = nullptr;
-        if (v && v->w == kW && v->h == 720) rv = &v->px[size_t(l) * kW];
-        else if (v) {
-            const float fy = std::clamp((l + 0.5f) * v->h / 720 - 0.5f, 0.f, v->h - 1.f);
+        if (v) {
+            const float fy = std::clamp((l + 0.5f) * v->h / n - 0.5f, 0.f, v->h - 1.f);
             const int y0 = (int)fy, y1 = std::min(y0 + 1, v->h - 1);
             const uint32_t w = (uint32_t)((fy - y0) * 256), *a = across(y0), *b = across(y1);
             for (int x = 0; x < kW; x++) out1[x] = mix(a[x], b[x], w);
             rv = out1.data();
         }
-        const uint32_t* ru = u && u->w == kW && u->h == 720 ? &u->px[size_t(l) * kW] : nullptr;
+        const uint32_t* ru = nullptr;
+        if (u && u->w == kW) {
+            const float fy = std::clamp((l + 0.5f) * u->h / n - 0.5f, 0.f, u->h - 1.f);
+            const int y0 = (int)fy, y1 = std::min(y0 + 1, u->h - 1);
+            const uint32_t w = (uint32_t)((fy - y0) * 256), *a = &u->px[size_t(y0) * kW], *b = &u->px[size_t(y1) * kW];
+            for (int x = 0; x < kW; x++) out2[x] = a[x] == b[x] ? a[x] : mix(a[x], b[x], w);
+            ru = out2.data();
+        }
         uint32_t* o = &out[size_t(y) * kW];
         for (int x = 0; x < kW; x++) {
             uint32_t p = rv ? rv[x] : 0;
@@ -195,6 +212,34 @@ float bright(const uint8_t* p, DXGI_FORMAT f) {
     return (p[0] + p[1] * 2 + p[2]) / 1020.f;
 }
 
+// Une petite photo de l'écran pendant l'essai d'un modèle inconnu, dans cache : de quoi comprendre un échec
+std::atomic<int> g_shot{0};           // 1 demandée, 2 en route
+char g_shotName[32] = "";
+ID3D12Resource* g_shotBuf = nullptr;
+D3D12_PLACED_SUBRESOURCE_FOOTPRINT g_shotFp{};
+int g_shotWait = 0;
+void saveShot(const uint8_t* p, UINT w, UINT h, UINT pitch, DXGI_FORMAT f) {
+    const int W = 640, H = std::max(1, int(640ull * h / w));
+    const int row = (W * 3 + 3) & ~3;
+    std::vector<uint8_t> o(54 + size_t(row) * H);
+    auto put = [&](int at, uint32_t v) { memcpy(&o[at], &v, 4); };
+    o[0] = 'B', o[1] = 'M', put(2, (uint32_t)o.size()), put(10, 54), put(14, 40), put(18, W), put(22, H), o[26] = 1, o[28] = 24;
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        const uint8_t* s = p + size_t(uint64_t(y) * h / H) * pitch + size_t(uint64_t(x) * w / W) * (f == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4);
+        uint8_t* d = &o[54 + size_t(H - 1 - y) * row + x * 3];
+        uint32_t v;
+        memcpy(&v, s, 4);
+        if (f == DXGI_FORMAT_R10G10B10A2_UNORM || f == DXGI_FORMAT_R10G10B10A2_TYPELESS) d[2] = uint8_t(v >> 2), d[1] = uint8_t(v >> 12), d[0] = uint8_t(v >> 22);
+        else if (f == DXGI_FORMAT_R16G16B16A16_FLOAT) for (int k = 0; k < 3; k++) {
+            uint16_t q;
+            memcpy(&q, s + k * 2, 2);
+            const int e = q >> 10 & 31;
+            d[2 - k] = uint8_t(255 * std::sqrt(std::clamp(e && q < 0x8000 ? std::ldexp(1024.f + (q & 1023), e - 25) : 0.f, 0.f, 1.f)));
+        } else if (f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) memcpy(d, s, 3);
+        else d[2] = s[0], d[1] = s[1], d[0] = s[2];
+    }
+    if (FILE* out = _wfopen((g_paths.dir + L"\\cache\\" + wide(g_shotName) + L".bmp").c_str(), L"wb")) fwrite(o.data(), 1, o.size(), out), fclose(out);
+}
 constexpr int kRing = 4;
 ID3D12Resource* g_up[kRing] = {};
 uint8_t* g_map[kRing] = {};
@@ -212,14 +257,131 @@ std::string mark() {
 void setMark(const char* s) { if (FILE* f = _wfopen(guard().c_str(), L"wb")) fputs(s, f), fclose(f); }
 ULONGLONG g_openAt = 0, g_phaseAt = 0;
 int g_phase = 0, g_round = 0, g_fails = 0;
+bool g_hiddenSaid = false;
 bool g_fresh = false;                // surface refaite pendant cet essai
-Entity g_ent;
+Entity g_ent;                        // la télé qui porte l'image
+
+// ---- Les façons d'entrer dans une télé, de la plus simple à la plus forte
+// 0 : on pose la surface. 1 : l'écran est d'abord réveillé par une vidéo du jeu. 2 : une jumelle toute neuve prend la
+// place du décor. 3 et 4 : une télé dont on sait qu'elle marche, à la même place, dans un sens puis dans l'autre.
+constexpr uint64_t kSure = 0xD7D2BDD6378113FEull;  // prop_am_tv_04b, celle de Homestead
+bool g_small = false;
+bool g_lit = false;                  // c'est nous qui avons allumé cette télé
+bool g_wasOn = false;                // elle marchait déjà avant nous
+Entity g_first, g_twin;              // la télé d'origine, sa jumelle
+bool g_hasTwin = false, g_body = false, g_hid = false, g_noSpawn = false, g_home = false;
+Mur g_mur;
+std::vector<int> g_ways;             // celles qui restent à essayer
+std::vector<int> g_all;              // toutes, pour recommencer
+bool g_soft = false;                 // un essai a raté téléphone en main : il cachait peut-être la télé, ça ne compte pas
+bool g_wait = false;                 // on attend qu'il soit rangé pour recommencer
+ULONGLONG g_bornAt = 0;              // la jumelle est posée depuis
+int g_way = 0, g_warm = -1, g_step = 0;  // étape : 0 vidéo demandée, 1 vidéo à l'écran, 2 surface posée
+std::map<std::pair<uint64_t, uint64_t>, int> g_sure;  // ces télés-là ont été contrôlées pendant cette partie
+std::map<std::string, int> g_known;  // par modèle : la façon qui a marché, -1 aucune (jusqu'à la fin de la partie)
+std::string knownKey() { char b[40]; snprintf(b, sizeof(b), "%016llX %d", (unsigned long long)g_mur.model, g_home); return b; }
+std::wstring knownFile() { return g_paths.dir + L"\\ecrans.txt"; }
+void loadKnown() {
+    if (FILE* f = _wfopen(knownFile().c_str(), L"rb")) {
+        unsigned long long m;
+        int h, w;
+        while (fscanf(f, "%llx %d %d", &m, &h, &w) == 3) if (w >= 0 && w <= 4) { char b[40]; snprintf(b, sizeof(b), "%016llX %d", m, h ? 1 : 0), g_known[b] = w; }
+        fclose(f);
+    }
+}
+void saveKnown() {
+    if (FILE* f = _wfopen(knownFile().c_str(), L"wb")) {
+        for (auto& k : g_known) if (k.second >= 0) fprintf(f, "%s %d\r\n", k.first.c_str(), k.second);
+        fclose(f);
+    }
+}
+bool alive(Entity e) { return e.valid() && ENTITY::DOES_ENTITY_EXIST(e); }
+void leaveBody() {  // tout ce qu'une façon a mis en place
+    if (g_warm >= 0) tvWarmEnd(g_ent, g_warm), g_warm = -1;
+    if (alive(g_ent)) vh::invoke<void>(kUnbind, g_ent);
+    if (g_lit && !g_wasOn && alive(g_first)) vh::invoke<void>(kLight, g_first, FALSE);  // rendue éteinte, comme on l'a trouvée
+    g_lit = false;
+    if (g_hid && alive(g_first)) ENTITY::SET_ENTITY_VISIBLE(g_first, TRUE);
+    g_hid = false;
+    if (g_hasTwin && alive(g_twin)) {
+        alignas(16) Entity e = g_twin;
+        OBJECT::DELETE_OBJECT((Any)&e);
+    }
+    g_grow = 1;
+    if (g_hasTwin) g_hasTwin = false, g_body = true;  // on remesure l'originale
+    g_ent = g_first;
+}
+bool twin(uint64_t model, bool same, bool turned) {
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(g_first, FALSE), rot = ENTITY::GET_ENTITY_ROTATION(g_first, 2);
+    const Vector3 n = g_mur.n;
+    float grow = 1;
+    if (same) at.x += n.x * 0.004f, at.y += n.y * 0.004f, at.z += n.z * 0.004f;  // d'un cheveu devant, si l'original refuse de se cacher
+    else {
+        alignas(16) float mn[4]{}, mx[4]{};
+        vh::invoke<void>(0x2FAB58182347222Aull, model, (Any)mn, (Any)mx);
+        alignas(16) float on[4]{}, ox[4]{};
+        vh::invoke<void>(0x2FAB58182347222Aull, g_mur.model, (Any)on, (Any)ox);
+        grow = std::clamp(std::max(ox[0] - on[0], ox[1] - on[1]) / std::max(0.1f, mx[0] - mn[0]), 0.3f, 4.f);  // aussi large que l'originale
+        if (std::fabs(grow - 1) < 0.03f) grow = 1;
+        if (grow < 0.8f) return tvLog("écran : télé trop petite pour la remplacer (%.2f)", grow), g_small = true, false;  // rapetissée, elle ne montrerait pas toute l'image
+        for (int k = 0; k < 3; k++) mn[k] *= grow, mx[k] *= grow;
+        const float h = std::atan2(n.x, -n.y) + (turned ? 3.14159265f : 0), cx = (mn[0] + mx[0]) / 2, cy = (mn[1] + mx[1]) / 2, half = (mx[1] - mn[1]) / 2 - 0.01f;
+        const float s = std::sin(h), c = std::cos(h);
+        rot = {};
+        rot.z = h;
+        at.x = g_mur.c.x - n.x * half - (cx * c - cy * s), at.y = g_mur.c.y - n.y * half - (cx * s + cy * c), at.z = g_mur.c.z - (mn[2] + mx[2]) / 2;
+    }
+    // la même télé est forcément chargée ; l'autre, peut-être pas
+    vh::invoke<void>(0x9DB903CF05D701C5ull, model, FALSE);
+    for (int i = 0; i < 90 && !vh::invoke<BOOL>(0x622A2E49ED7C4747ull, model); i++) WAIT(0);
+    if (!vh::invoke<BOOL>(0x622A2E49ED7C4747ull, model)) return tvLog("écran : le modèle %016llX ne se charge pas", (unsigned long long)model), false;
+    if (!alive(g_first)) return false;
+    Object o{};
+    if (!spawnObject(model, at, &o) || !alive(o)) return tvLog("écran : la jumelle n'a pas pu être posée"), false;
+    g_twin = o, g_hasTwin = true;
+    ENTITY::FREEZE_ENTITY_POSITION(o, TRUE);
+    ENTITY::SET_ENTITY_COLLISION(o, FALSE, FALSE, FALSE);
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(o, at, FALSE, FALSE, FALSE, 0);
+    ENTITY::SET_ENTITY_ROTATION(o, rot, 2, TRUE);
+    if (grow != 1) vh::invoke<void>(0xCC3E4B57B7CE42ABull, o, grow);
+    g_grow = grow;
+    if (same) OBJECT::SET_OBJECT_TINT_INDEX(o, OBJECT::GET_OBJECT_TINT_INDEX(g_first));
+    if (const int in = INTERIOR::GET_INTERIOR_FROM_ENTITY(g_first)) INTERIOR::FORCE_ROOM_FOR_ENTITY(o, in, INTERIOR::GET_ROOM_KEY_FROM_ENTITY(g_first));
+    ENTITY::SET_ENTITY_VISIBLE(o, TRUE);
+    ENTITY::SET_ENTITY_VISIBLE(g_first, FALSE), g_hid = true;
+    g_ent = o, g_body = grow == 1, g_bornAt = GetTickCount64();
+    tvLog("écran : jumelle %016llX posée (taille %.2f), original caché : %s", (unsigned long long)model, grow, ENTITY::IS_ENTITY_VISIBLE(g_first) ? "non" : "oui");
+    return true;
+}
+bool nextWay() {  // passe à la façon suivante ; faux s'il n'y en a plus
+    for (;;) {
+        leaveBody();
+        if (g_ways.empty()) return false;
+        g_way = g_ways.front(), g_ways.erase(g_ways.begin());
+        char b[24];
+        snprintf(b, sizeof(b), "essai %d", g_way), setMark(b);
+        if (g_way >= 2) {
+            static int refused = 0;  // le jeu ne veut pas créer d'objet : on n'insiste pas de la partie
+            if (g_noSpawn || refused >= 2) continue;
+            if (!twin(g_way == 2 ? g_mur.model : kSure, g_way == 2, g_way == 4)) { refused += !g_small, g_small = false; continue; }
+            refused = 0;
+        }
+        g_step = 2;
+        if (g_way >= 1 && (g_warm = tvWarmStart()) >= 0) g_step = 0;
+        g_openAt = g_phaseAt = GetTickCount64(), g_phase = -1, g_round = 0, g_probe.ask = 0, g_copies = 0;
+        const uint64_t m = vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, g_ent);
+        tvLog("écran : façon %d%s, modèle %016llX, %u écrans (#%08X), sur l'objet #%08X, dessinable %d", g_way, g_way && g_step ? " (le jeu refuse la vidéo de réveil)" : "", (unsigned long long)m, vh::invoke<uint32_t>(0xBB2B5BD41887D70Dull, m),
+              vh::invoke<uint32_t>(0x667EB624B4425D48ull, m, 0), vh::invoke<uint32_t>(0x0966BC4A9F574FC6ull, g_ent, 0), ENTITY::DOES_ENTITY_HAVE_DRAWABLE(g_ent));
+        return true;
+    }
+}
 void splash(int n) {
     std::lock_guard<std::mutex> l(g_mx);
     g_splash = n;
     want();
 }
 void bind() {
+    vh::invoke<void>(kLight, g_ent, TRUE), g_lit = true;
     vh::invoke<int>(kBind, g_ent, 0, g_id);
 }
 }  // namespace
@@ -234,29 +396,47 @@ static bool prepare() {  // la surface, une fois à l'écoute
     bind();
     return true;
 }
-bool ecranOuvre(const GameTv& tv) {
+bool ecranOuvre(const GameTv& tv, const Mur& m) {
     if (g_dead || !tv.hasEntity) return false;
     static bool first = true;
     if (first) {
         first = false;
-        const std::string m = mark();  // le jeu s'est arrêté pendant un essai ? on n'insiste pas
-        if (m.rfind("essai", 0) == 0) setMark("arret");
-        if (m.rfind("essai", 0) == 0 || m.rfind("arret", 0) == 0) return g_dead = true, tvLog("écran : désactivé après un arrêt du jeu (efface ecran.txt pour réessayer)"), false;
+        const std::string was = mark();  // le jeu s'est arrêté pendant un essai ? on n'insiste pas
+        const int way = was.rfind("essai ", 0) == 0 ? atoi(was.c_str() + 6) : 0;
+        if (was.find("sans") != std::string::npos || way >= 2) g_noSpawn = true, setMark("ok sans");  // c'est la jumelle qui l'a gêné : plus jamais
+        else if (was.rfind("essai", 0) == 0) setMark("arret");
+        if (!g_noSpawn && (was.rfind("essai", 0) == 0 || was.rfind("arret", 0) == 0)) return g_dead = true, tvLog("écran : désactivé après un arrêt du jeu (efface ecran.txt pour réessayer)"), false;
+        loadKnown();
     }
-    g_ent = tv.entity;
-    setMark("essai");
-    g_openAt = g_phaseAt = GetTickCount64(), g_phase = -1, g_round = 0, g_fresh = false;
-    g_probe.ask = 0, g_copies = 0;
+    g_first = g_ent = tv.entity, g_mur = m, g_home = tv.homestead != 0, g_wasOn = g_home || tv.movieOn || tv.movie >= 0;
+    g_hasTwin = g_hid = g_body = false, g_warm = -1;
+    auto k = g_known.find(knownKey());
+    if (k != g_known.end() && k->second < 0) return tvLog("écran : cette télé n'accepte pas l'image, déjà essayé"), false;
+    // une télé éteinte ne prend jamais la surface telle quelle : on commence par la réveiller et l'allumer
+    g_ways = {1, 2, 3, 4, 0};
+    if (k != g_known.end()) {
+        g_ways.erase(std::remove(g_ways.begin(), g_ways.end(), k->second), g_ways.end());
+        g_ways.insert(g_ways.begin(), k->second);
+    }
+    g_all = g_ways, g_soft = g_wait = false;
+    g_fresh = g_hiddenSaid = false;
     g_verdict = Ecran::Essai;
     g_look = true, g_on = true;
-    splash(1);
+    splash(0);
+    if (!nextWay()) return g_on = false, g_verdict = Ecran::Non, false;
     return true;
 }
-void ecranFerme(const GameTv& tv) {
+bool ecranCorps(Entity& e) {
+    if (!g_body) return false;
+    g_body = false, e = g_ent;
+    return true;
+}
+bool ecranNeuve() { return !g_known.count(knownKey()) && !g_home; }
+void ecranFerme(const GameTv&) {
     if (g_verdict == Ecran::Non) return;
-    if (g_verdict == Ecran::Essai) setMark("ok");  // quittée pendant le contrôle : ce n'est pas un plantage
+    if (g_verdict == Ecran::Essai) setMark(g_noSpawn ? "ok sans" : "ok");  // quittée pendant le contrôle : ce n'est pas un plantage
     g_on = false, g_verdict = Ecran::Non;
-    if (tv.hasEntity && ENTITY::DOES_ENTITY_EXIST(tv.entity)) vh::invoke<void>(kUnbind, tv.entity);
+    leaveBody(), g_body = false;
     // la surface reste pour la prochaine fois : le jeu la rendra en se fermant
     std::lock_guard<std::mutex> l(g_mx);
     g_video = g_ui = nullptr, g_splash = 0;
@@ -267,59 +447,123 @@ void ecranImage(FrameP v, FrameP u) {
     g_video = v, g_ui = u;
     if (!g_splash) want();
 }
-Ecran ecranTick(const float* clip, float aspect) {
+Ecran ecranTick(const float* clip, float aspect, bool phone, const std::function<bool(float, float)>& clear) {
     if (g_verdict != Ecran::Essai) return g_verdict;
     const ULONGLONG now = GetTickCount64();
-    auto end = [&](bool ok, const char* why) {
-        tvLog("écran : %s (%s). surface %s, format %u, vue %u, %u niveaux, %d changements d'état du jeu, dernier %X, %d copies", ok ? "l'image est bien dans la télé" : "l'image n'y est pas", why, g_rt.load() ? "trouvée" : "jamais vue",
+    auto end = [&](bool ok, const char* why, bool more = true) {  // MORE : une autre façon peut réussir
+        tvLog("écran : façon %d, %s (%s). surface %s, format %u, vue %u, %u niveaux, %d changements d'état du jeu, dernier %X, %d copies", g_way, ok ? "l'image est bien dans la télé" : "l'image n'y est pas", why, g_rt.load() ? "trouvée" : "jamais vue",
               g_fmt.load(), g_view.load(), g_mips.load(), g_barriers.load(), g_layout.load() != ~0u ? g_layout.load() : g_state.load(), g_copies.load());
-        if (!ok && !g_fresh && g_good) {  // elle marchait avant : le jeu l'a peut-être reprise, on en refait une
+        const bool before = g_known.count(knownKey()) && g_known[knownKey()] == g_way;
+        if (!ok && !g_fresh && g_good && before) {  // elle marchait avant : le jeu l'a peut-être reprise, on en refait une
             g_fresh = true, g_id = -1, g_phase = -1, g_round = 0, g_openAt = g_phaseAt = now, g_probe.ask = 0, g_copies = 0;
             return g_verdict;
         }
-        setMark("ok");
-        g_good = ok;
+        if (!ok && more && nextWay()) return splash(0), g_verdict;
+        if (!ok && more && g_soft) {  // rien n'a marché, mais le téléphone gênait : la première façon reste, on recommencera sans lui
+            g_ways = g_all, g_soft = false, g_wait = true;
+            if (nextWay()) return tvLog("écran : on recommencera téléphone rangé"), splash(0), g_verdict;
+        }
+        setMark(g_noSpawn ? "ok sans" : "ok");
+        if (ok) g_good = true, g_fails = 0, g_sure[{g_first.a, g_first.b}] = g_way;
+        if (ok || more) {
+            if (!g_known.count(knownKey()) || g_known[knownKey()] != (ok ? g_way : -1)) g_known[knownKey()] = ok ? g_way : -1, saveKnown();
+        }
         if (!ok) {
             g_on = false;
-            if (++g_fails >= 3) g_dead = true;
-            if (ENTITY::DOES_ENTITY_EXIST(g_ent)) vh::invoke<void>(kUnbind, g_ent);
+            if (++g_fails >= 6) g_dead = true;
+            leaveBody();
         }
         splash(0);
         return g_verdict = ok ? Ecran::Oui : Ecran::Rate;
     };
-    if (g_phase < 0) {
-        if (g_listen == 0) return now - g_openAt > 2000 ? end(false, "carte graphique muette") : g_verdict;
-        if (g_listen != 1 || !prepare()) return end(false, "pas de surface");
-        g_phase = 0, g_openAt = now;
-        return g_verdict;
-    }
-    if (!g_rt || !g_copies) return now - g_openAt > 2500 ? end(false, "surface absente") : g_verdict;
-    if (!clip) {  // la télé n'est pas dans le champ : on attend de la revoir
-        if (g_probe.ask == 0) g_phaseAt = now;
+    if (!alive(g_ent)) return end(false, "la télé a disparu", false);
+    if (g_step == 0) {  // la vidéo du jeu se charge
+        if (g_hasTwin && now - g_bornAt < 1500 && (now - g_bornAt < 500 || !ENTITY::DOES_ENTITY_HAVE_DRAWABLE(g_ent))) return g_openAt = now, g_verdict;  // qu'elle soit vraiment là
+        const bool ready = tvWarmReady(g_warm);
+        if (!ready && now - g_openAt < 2500) return g_verdict;
+        if (!ready) tvLog("écran : la vidéo de réveil ne vient pas"), tvWarmEnd(Entity{}, g_warm), g_warm = -1, g_step = 2;
+        else tvLog("écran : réveil, réponse %d, au bout de %llu ms", tvWarmPut(g_ent, g_warm), now - g_openAt), g_step = 1;
         g_openAt = now;
         return g_verdict;
     }
-    if (g_phase == 0) { g_phase = 1, g_phaseAt = now, splash(1); return g_verdict; }
-    if (g_probe.ask == 0 && now - g_phaseAt > 260) {
-        for (int i = 0; i < 6; i++) {
-            const float u = i < 3 ? 0.17f : 0.83f, v = 0.25f + 0.25f * (i % 3);
-            float p[4];
-            for (int k = 0; k < 4; k++) p[k] = (clip[k] * (1 - u) + clip[4 + k] * u) * (1 - v) + (clip[8 + k] * (1 - u) + clip[12 + k] * u) * v;
-            g_probe.x[i] = p[0] / aspect / p[3] * 0.5f + 0.5f, g_probe.y[i] = 0.5f - p[1] / p[3] * 0.5f;
-            g_probe.in[i] = p[3] > 0.1f && g_probe.x[i] > 0.02f && g_probe.x[i] < 0.98f && g_probe.y[i] > 0.02f && g_probe.y[i] < 0.98f;
+    if (g_step == 1) {
+        if (now - g_openAt < 300) return g_verdict;
+        tvWarmEnd(g_ent, g_warm), g_warm = -1, g_step = 2, g_openAt = now;
+        return g_verdict;
+    }
+    if (g_phase < 0) {
+        if (g_listen == 0) return now - g_openAt > 2000 ? end(false, "carte graphique muette", false) : g_verdict;
+        if (g_listen != 1 || !prepare()) return end(false, "pas de surface", false);
+        g_phase = 0, g_openAt = g_phaseAt = now;
+        const auto k = g_sure.find({g_first.a, g_first.b});
+        if (k != g_sure.end() && k->second == g_way && !g_fresh) return end(true, "déjà contrôlée");
+        return g_verdict;
+    }
+    if (!g_rt || !g_copies) return now - g_openAt > 2500 ? end(false, "surface absente") : g_verdict;
+    // Six points : sur trois lignes, un à gauche et un à droite, les plus écartés qu'on voie vraiment. Une télé à moitié
+    // hors de l'écran, derrière le joueur ou pendant qu'il tient le téléphone ne prouve rien : on montre la vidéo et on attend.
+    static float pu[6];
+    auto look = [&](int i, float u) {
+        const float v = 0.25f + 0.25f * (i % 3);
+        float p[4];
+        for (int k = 0; k < 4; k++) p[k] = (clip[k] * (1 - u) + clip[4 + k] * u) * (1 - v) + (clip[8 + k] * (1 - u) + clip[12 + k] * u) * v;
+        if (p[3] < 0.1f) return false;
+        g_probe.x[i] = p[0] / aspect / p[3] * 0.5f + 0.5f, g_probe.y[i] = 0.5f - p[1] / p[3] * 0.5f;
+        return g_probe.x[i] > 0.02f && g_probe.x[i] < 0.98f && g_probe.y[i] > 0.03f && g_probe.y[i] < 0.97f && clear(u, v);
+    };
+    if (g_probe.ask == 0) {
+        static ULONGLONG checked = 0;
+        if (g_wait && phone) return g_openAt = g_phaseAt = now, g_verdict;
+        g_wait = false;
+        const bool due = g_phase > 0 && now - g_phaseAt > 260;  // le moment de regarder
+        bool any = false;
+        if (clip && !due && (g_phase > 0 || now - checked <= 60)) {  // entre deux coups d'œil
+            if (g_phase == 0) return g_verdict;
+            any = true;
+        } else if (clip && (due || (g_phase == 0 && now - checked > 60))) {
+            checked = now;
+            for (int r = 0; r < 3; r++) {
+                bool two = true;
+                for (int side = 0; side < 2; side++) {
+                    const int i = r + side * 3;
+                    bool ok = false;
+                    if (g_phase == 2) ok = g_probe.in[i] && look(i, pu[i]);
+                    else for (float d : {0.17f, 0.28f, 0.40f}) if (!ok && look(i, side ? 1 - d : d)) ok = true, pu[i] = side ? 1 - d : d;
+                    two &= ok;
+                }
+                g_probe.in[r] = g_probe.in[r + 3] = two, any |= two;
+            }
         }
+        if (!any) {
+            if (g_phase || !g_hiddenSaid) {
+                if (!g_hiddenSaid) g_hiddenSaid = true, tvLog("écran : télé mal visible, contrôle remis à plus tard");
+                splash(0);
+            }
+            g_phase = 0, g_phaseAt = g_openAt = now;
+            return g_verdict;
+        }
+        if (g_phase == 0) {
+            if (now - g_phaseAt > 150) g_phase = 1, g_phaseAt = now, splash(1);
+            return g_verdict;
+        }
+        if (!due) return g_verdict;
+        if (g_phase == 1 && !g_round && !g_known.count(knownKey())) snprintf(g_shotName, sizeof(g_shotName), "essai-%d", g_way), g_shot = g_shot ? g_shot.load() : 1;
         g_probe.phase = g_phase, g_probe.ask = 1;
     } else if (g_probe.ask == 3) {
         g_probe.ask = 0;
         if (g_phase == 1) { g_phase = 2, g_phaseAt = now, splash(2); return g_verdict; }
         const auto& L = g_probe.luma;
         float best = 0;
-        for (int i = 0; i < 3; i++) best = std::max(best, std::min(L[1][i] - L[1][i + 3], L[2][i + 3] - L[2][i]));  // clair à gauche, puis à droite
-        tvLog("écran : contrôle %d, écart de lumière %.3f (gauche %.2f puis %.2f, droite %.2f puis %.2f)", g_round + 1, best, L[1][1], L[2][1], L[1][4], L[2][4]);
+        for (int i = 0; i < 3; i++) if (g_probe.in[i]) best = std::max(best, std::min(L[1][i] - L[1][i + 3], L[2][i + 3] - L[2][i]));  // clair à gauche, puis à droite
+        const int r = g_probe.in[1] ? 1 : g_probe.in[0] ? 0 : 2;
+        tvLog("écran : contrôle %d, écart de lumière %.3f (gauche %.2f puis %.2f, droite %.2f puis %.2f ; lignes %d%d%d)", g_round + 1, best, L[1][r], L[2][r], L[1][r + 3], L[2][r + 3], g_probe.in[0], g_probe.in[1], g_probe.in[2]);
         if (best > 0.05f) return end(true, "contrôlé");
-        if (++g_round >= 3) return end(false, "contrôle raté");
+        const int last = g_ways.empty() || g_home ? 3 : g_way == 0 || g_way == 3 ? 1 : 2;
+        if (phone) g_soft = true;
+        if (++g_round >= (phone ? 1 : last)) return end(false, phone ? "contrôle raté, téléphone en main" : "contrôle raté");
+        bind();  // une fois de plus : l'objet a pu être rechargé entre-temps
         g_phase = 1, g_phaseAt = now, splash(1);
-    } else if (now - g_openAt > 8000) return end(false, "contrôle impossible");
+    } else if (now - g_openAt > 8000) return end(false, "contrôle impossible", false);
     return g_verdict;
 }
 
@@ -389,6 +633,35 @@ void ecranPresent(const VhPresent* in) {
             if (l7) l7->Release();
             g_copies++;
         }
+    }
+    if (g_shot == 1) {
+        auto bb = (ID3D12Resource*)in->backBuffer;
+        const D3D12_RESOURCE_DESC bd = bb->GetDesc();
+        UINT64 total = 0;
+        dev->GetCopyableFootprints(&bd, 0, 1, 0, &g_shotFp, nullptr, nullptr, &total);
+        const D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER, rd.Width = total, rd.Height = rd.DepthOrArraySize = rd.MipLevels = 1, rd.SampleDesc.Count = 1, rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&g_shotBuf)))) g_shot = 0;
+        else {
+            D3D12_RESOURCE_BARRIER b{};
+            b.Transition = {bb, 0, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE};
+            g_bar(cl, 1, &b);
+            D3D12_TEXTURE_COPY_LOCATION dst{g_shotBuf, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}}, src{bb, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+            dst.PlacedFootprint = g_shotFp, src.SubresourceIndex = 0;
+            cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+            std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+            g_bar(cl, 1, &b);
+            g_shotWait = 0, g_shot = 2;
+        }
+    } else if (g_shot == 2 && ++g_shotWait > 8) {
+        uint8_t* m = nullptr;
+        if (SUCCEEDED(g_shotBuf->Map(0, nullptr, (void**)&m))) {
+            saveShot(m, g_shotFp.Footprint.Width, g_shotFp.Footprint.Height, g_shotFp.Footprint.RowPitch, (DXGI_FORMAT)in->format);
+            const D3D12_RANGE none{0, 0};
+            g_shotBuf->Unmap(0, &none);
+        }
+        g_shotBuf->Release(), g_shotBuf = nullptr, g_shot = 0;
     }
     // relecture de six petits carrés de l'image finale
     if (g_probe.ask == 1) {

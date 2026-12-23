@@ -19,3 +19,8 @@ int tvWatchChange(GameTv& tv); // le joueur vient de changer de chaîne sur la t
 bool tvWatchStill(const GameTv& tv);  // elle est toujours là et allumée
 void tvWatchMute(bool on);     // coupe le son des vidéos du jeu tant que ViceTV est à l'écran, puis le remet
 void tvWatchHold(const GameTv* tv);   // réserve l'écran de cette télé à ViceTV (nul : le rend au jeu)
+// Réveiller l'écran d'une télé éteinte : comme Homestead, on y passe un instant une vidéo du jeu, muette
+int tvWarmStart();                    // demande la vidéo, -1 si le jeu refuse
+bool tvWarmReady(int id);
+int tvWarmPut(Entity e, int id);      // la pose et la lance ; ce que répond le jeu
+void tvWarmEnd(Entity e, int id);     // la retire

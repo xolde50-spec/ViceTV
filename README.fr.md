@@ -1,0 +1,99 @@
+![ViceTV : YouTube et Twitch directement dans GTA VI, mod créé par xolde](images/banniere.png)
+
+# ViceTV
+
+[English](README.md) · **Français**
+
+**YouTube et Twitch directement dans GTA VI**, sur le téléphone de ton personnage, sur les télés du jeu, en plein écran ou dans un coin pendant que tu joues.
+
+Mod créé par **xolde**. Mode histoire uniquement.
+
+## [⬇️ Télécharger la dernière version](../../releases/latest)
+
+## Ce que le mod apporte
+
+- **Une vraie appli sur le téléphone**, avec son icône à côté des autres.
+- **YouTube** : recherche, propositions et vidéos par thème.
+- **Twitch** : directs, recherche de chaînes, rediffusions et clips, même quand la chaîne est hors ligne.
+- **Les télés du jeu** : l'image s'affiche dans l'écran même de la télé.
+- **5 façons de regarder** : téléphone, paysage, plein écran, télé, ou coin de l'écran.
+- **Reprise, historique et playlists** : une longue vidéo reprend où tu en étais, les vidéos s'enchaînent, et les playlists YouTube s'ouvrent dans l'appli.
+- Favoris, volume, et qualité de 360p à 1080p.
+- Le téléphone sert de **télécommande** : la télé ne montre que la vidéo, et tu passes de l'une à l'autre sans la recommencer.
+- Tout se fait au clavier ou à la manette, **en français ou en anglais**.
+- **Léger** : 32 Mo à télécharger, et rien ne tourne en arrière-plan quand tu ne t'en sers pas.
+
+<img src="images/reglages.png" alt="La page Réglages de ViceTV sur le téléphone" width="260">
+
+## Les nouveautés de la 3.0
+
+- Version anglaise : choisis ta langue à l'installation ou dans les Réglages
+- L'image s'intègre aussi aux télés qui ne changent pas de chaîne, et s'adapte toute seule à la taille de chaque télé
+- Le téléphone sert de télécommande, avec un bouton pour passer la vidéo de la télé au téléphone
+- Les longues vidéos reprennent où tu en étais, avec un historique
+- Enchaînement automatique et playlists YouTube
+- Droite ou gauche gardée : avance de plus en plus vite ; Y revient à la vidéo en cours
+- Démarrage des vidéos plus rapide
+- Quatre fois plus léger : 32 Mo au lieu de 127, et rien ne tourne en arrière-plan quand tu ne t'en sers pas
+- L'appli prévient quand une nouvelle version sort
+
+## Installation
+
+1. Ferme le jeu.
+2. Télécharge le zip, puis clic droit et **Extraire tout**.
+3. Double-clique sur **Installer.bat**. Il te demande ta langue, trouve ton jeu, copie le mod et te propose d'ajouter ViceHook s'il te manque.
+4. Lance le jeu et appuie sur **F5**.
+
+Il te faut GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vicehook) 0.29.2 ou plus récent (inclus dans le zip) et Windows 10 ou 11. Le mod a été testé avec VODKA 0.9.2.
+
+## Les touches
+
+| Action | Clavier | Manette |
+|---|---|---|
+| Ouvrir l'appli | F5 | icône ViceTV du téléphone |
+| Pause, appli fermée | F5 deux fois | LB + RB |
+| Quitter la vidéo, appli fermée | F5 gardée 1 s | LB + RB gardées 1 s |
+| Plein écran / paysage | F | Y |
+| Valider / revenir | Entrée / Retour | A / B |
+| Changer d'onglet | Tab | LB / RB |
+
+Devant une télé du jeu, appuie sur **F5** pour y mettre ViceTV. Avec le mod Homestead, change simplement de chaîne.
+
+## Est-ce que c'est sûr ?
+
+- **Le code est public** : tout ce que fait le mod se lit dans le dossier [`src`](src).
+- **Tu peux vérifier** : en compilant ce code avec `build.sh` et zig 0.17.1, on obtient exactement les fichiers `ViceTV.asi` et `vicetv-js.exe` du zip.
+- **Aucun compte, aucun mot de passe.** Tes favoris, tes recherches et ton historique restent sur ton PC.
+- **Le mod se connecte à YouTube et à Twitch**, pour les listes, les images et les vidéos, et à GitHub pour te dire si une nouvelle version existe. Il ne télécharge aucune mise à jour tout seul. Il n'ouvre un autre site que si tu lui donnes toi-même un lien à lire.
+- **L'installateur** copie des fichiers dans le dossier `mods` du jeu. Il est lisible ici : [`installateur/installer.ps1`](installateur/installer.ps1).
+
+Windows ou ton antivirus peuvent afficher un avertissement : les fichiers ne sont pas signés, et un mod s'ajoute au jeu pendant qu'il tourne. Pour vérifier que ton zip est le bon, compare son empreinte :
+
+```powershell
+Get-FileHash "ViceTV-3.0-par-xolde.zip"
+```
+
+| Fichier | SHA-256 |
+|---|---|
+| ViceTV-3.0-par-xolde.zip | `12bd8b5bbf9536a3583ce6f70d310f47fb161c5d9430a0bd4c3b9ca23776305f` |
+| ViceTV.asi | `97c3ac010f9b127aa66cef34c3a91350ef335bd5924fb5b975eb5552ee390701` |
+
+## Bon à savoir
+
+- Les pubs Twitch passent, et les rediffusions réservées aux abonnés le restent.
+- Si YouTube ne marche plus, télécharge `yt-dlp_win.zip` depuis la [dernière version](https://github.com/yt-dlp/yt-dlp/releases), renomme-le `yt-dlp.zip` et mets-le dans `ViceTV\tools`, jeu fermé.
+- Pour désinstaller : supprime `ViceTV.asi` et le dossier `ViceTV` dans `mods`.
+- Un problème ? Ouvre une [issue](../../issues) avec ton fichier `mods\ViceTV\vicetv.log`.
+
+## Compiler
+
+```sh
+pip install ziglang==0.17.1
+SDK=/chemin/vers/le/SDK/de/ViceHook QJS=/chemin/vers/quickjs-0.18.0 MIMALLOC=/chemin/vers/mimalloc-2.2.4 ./build.sh
+```
+
+## Remerciements et licences
+
+Le code de ViceTV est sous licence [MIT](LICENSE). Il s'appuie sur [ViceHook](https://github.com/0x000NULL/vicehook) (0x000NULL), sur la méthode de [VISE](https://github.com/letilav0/VISE) (letilav0) pour l'icône du téléphone, et sur [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org) avec [dav1d](https://code.videolan.org/videolan/dav1d) (version LGPL allégée, faite avec [`outils/ffmpeg`](outils/ffmpeg)) et [QuickJS-ng](https://github.com/quickjs-ng/quickjs) avec [mimalloc](https://github.com/microsoft/mimalloc). Leurs licences sont dans [`licences`](licences).
+
+ViceTV est un mod de fan, sans lien avec Rockstar Games, Take-Two, YouTube ou Twitch.

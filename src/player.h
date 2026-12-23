@@ -21,6 +21,8 @@ void tvLog(const char* fmt, ...);
 
 struct Paths { std::wstring dir, ytdlp, ffmpeg, tools; };
 extern Paths g_paths;
+std::wstring ytdlpPath();              // la version dépliée si elle est là : elle démarre bien plus vite
+void ytdlpUnpack();                    // déplie yt-dlp.zip, une fois, dans son propre fil
 
 // Lance un programme caché et rend ce qu'il écrit. Le rend plus tôt si CANCEL passe à vrai.
 bool launchPiped(const std::wstring& cmd, HANDLE& proc, HANDLE& in, HANDLE& out);  // entrée et sortie par tuyaux
@@ -53,6 +55,7 @@ public:
     std::string channel() { std::lock_guard<std::mutex> l(m_mx); return m_channel; }
     std::string error() { std::lock_guard<std::mutex> l(m_mx); return m_error; }
     FrameP frame();  // l'image du moment (la même tant qu'elle ne change pas)
+    int waitLeft() const { const ULONGLONG t = m_readyAt, n = GetTickCount64(); return t > n ? int((t - n + 999) / 1000) : 0; }  // secondes à patienter, demandées par le site
     int dropped() const { return m_dropped; }
 private:
     struct Run;
@@ -61,6 +64,7 @@ private:
     bool put(Run& r, PS s);
     void main(std::shared_ptr<Run> r, double from, bool resolved, int quality);
     bool resolve(Run& r, int quality);
+    bool patient(Run& r, ULONGLONG ms);
     void fail(Run& r, const std::string& why);
     std::mutex m_ctl;   // play, stop, seek
     std::mutex m_mx;    // textes et images
@@ -70,7 +74,7 @@ private:
     FrameP m_now;
     int m_quality = 480;
     ULONGLONG m_seekAt = 0;
-    std::atomic<ULONGLONG> m_clickAt{0};
+    std::atomic<ULONGLONG> m_clickAt{0}, m_readyAt{0};
     std::atomic<PS> m_state{PS::Idle};
     std::atomic<bool> m_live{false}, m_paused{false};
     std::atomic<double> m_duration{0}, m_base{0}, m_clock{0};
