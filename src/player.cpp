@@ -1,0 +1,637 @@
+#include "player.h"
+#include "net.h"
+#include <tlhelp32.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+
+Paths g_paths;
+
+std::wstring wide(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+    std::wstring w(n, 0);
+    if (n) MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+    return w;
+}
+std::string utf8(const std::wstring& s) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0, nullptr, nullptr);
+    std::string o(n, 0);
+    if (n) WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), &o[0], n, nullptr, nullptr);
+    return o;
+}
+void tvLog(const char* fmt, ...) {
+    static std::mutex mx;
+    std::lock_guard<std::mutex> l(mx);
+    static bool first = true;
+    static long total = 0;
+    if (total > 400000) return;
+    FILE* f = _wfopen((g_paths.dir + L"\\vicetv.log").c_str(), first ? L"w" : L"a");
+    first = false;
+    if (!f) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    total += fprintf(f, "[%02d:%02d:%02d.%03d] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    va_list a;
+    va_start(a, fmt);
+    total += vfprintf(f, fmt, a);
+    va_end(a);
+    fputc('\n', f);
+    fclose(f);
+}
+
+// Tout ce qu'on lance meurt avec le jeu.
+static HANDLE job() {
+    static HANDLE j = [] {
+        HANDLE h = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION i{};
+        i.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(h, JobObjectExtendedLimitInformation, &i, sizeof(i));
+        return h;
+    }();
+    return j;
+}
+std::wstring quoteArg(const std::wstring& a) {  // les règles de CommandLineToArgvW
+    std::wstring o = L"\"";
+    size_t bs = 0;
+    for (wchar_t c : a) {
+        if (c == L'\\') { bs++; continue; }
+        if (c == L'"') o.append(bs * 2 + 1, L'\\');
+        else o.append(bs, L'\\');
+        bs = 0;
+        o += c;
+    }
+    o.append(bs * 2, L'\\');
+    return o + L"\"";
+}
+// L'environnement du jeu avec le dossier des outils en tête de PATH (yt-dlp y cherche deno).
+static std::wstring childEnv() {
+    std::wstring o, path;
+    wchar_t* e = GetEnvironmentStringsW();
+    for (wchar_t* p = e; p && *p; p += wcslen(p) + 1) {
+        if (_wcsnicmp(p, L"PATH=", 5) == 0) path = p + 5;
+        else if (_wcsnicmp(p, L"PYTHONIOENCODING=", 17) != 0) o.append(p).push_back(0);
+    }
+    if (e) FreeEnvironmentStringsW(e);
+    (o += L"PATH=" + g_paths.tools + L";" + path).push_back(0);
+    (o += L"PYTHONIOENCODING=utf-8").push_back(0);
+    o.push_back(0);
+    return o;
+}
+static bool launch(const std::wstring& cmd, HANDLE outW, HANDLE errW, PROCESS_INFORMATION& pi, HANDLE inR = nullptr) {
+    SIZE_T n = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &n);
+    std::vector<char> buf(n);
+    auto al = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buf.data());
+    HANDLE hs[3] = {outW};
+    DWORD cnt = 1;
+    if (errW != outW) hs[cnt++] = errW;
+    if (inR) hs[cnt++] = inR;
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdOutput = outW, si.StartupInfo.hStdError = errW, si.StartupInfo.hStdInput = inR;
+    if (!InitializeProcThreadAttributeList(al, 1, 0, &n)) return false;
+    // seuls ces tuyaux passent au programme, pas ceux du jeu
+    UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, hs, cnt * sizeof(HANDLE), nullptr, nullptr);
+    si.lpAttributeList = al;
+    std::wstring c = cmd, env = childEnv();
+    BOOL ok = CreateProcessW(nullptr, &c[0], nullptr, nullptr, TRUE,
+                             CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                             &env[0], g_paths.dir.c_str(), &si.StartupInfo, &pi);
+    DeleteProcThreadAttributeList(al);
+    if (!ok) return false;
+    AssignProcessToJobObject(job(), pi.hProcess);
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    return true;
+}
+bool launchPiped(const std::wstring& cmd, HANDLE& proc, HANDLE& in, HANDLE& out) {
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE ir = nullptr, ow = nullptr;
+    in = out = proc = nullptr;
+    if (!CreatePipe(&ir, &in, &sa, 1 << 14)) return false;
+    if (!CreatePipe(&out, &ow, &sa, 1 << 16)) return CloseHandle(ir), CloseHandle(in), in = nullptr, false;
+    SetHandleInformation(in, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(out, HANDLE_FLAG_INHERIT, 0);
+    PROCESS_INFORMATION pi{};
+    const bool ok = launch(cmd, ow, ow, pi, ir);
+    CloseHandle(ir), CloseHandle(ow);
+    if (!ok) return CloseHandle(in), CloseHandle(out), in = out = nullptr, false;
+    proc = pi.hProcess;
+    return true;
+}
+// yt-dlp.exe se relance lui-même : son enfant doit partir aussi.
+static uint64_t bornAt(HANDLE p) {
+    FILETIME a{}, b, c, d;
+    return GetProcessTimes(p, &a, &b, &c, &d) ? uint64_t(a.dwHighDateTime) << 32 | a.dwLowDateTime : 0;
+}
+void killTree(HANDLE proc) {
+    const DWORD id = GetProcessId(proc);
+    const uint64_t mine = bornAt(proc);
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof(e);
+    if (s != INVALID_HANDLE_VALUE) {
+        for (BOOL k = Process32FirstW(s, &e); k; k = Process32NextW(s, &e))
+            if (e.th32ParentProcessID == id && id)
+                if (HANDLE h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID)) {
+                    // Windows réutilise les numéros : un vrai enfant est né après son parent
+                    if (mine && bornAt(h) >= mine) killTree(h);
+                    CloseHandle(h);
+                }
+        CloseHandle(s);
+    }
+    TerminateProcess(proc, 0);
+}
+static void raise(DWORD id, int depth) {
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof(e);
+    if (s == INVALID_HANDLE_VALUE) return;
+    for (BOOL k = Process32FirstW(s, &e); k; k = Process32NextW(s, &e))
+        if (e.th32ParentProcessID == id && _wcsicmp(e.szExeFile, L"yt-dlp.exe") == 0)
+            if (HANDLE h = OpenProcess(PROCESS_SET_INFORMATION, FALSE, e.th32ProcessID)) {
+                SetPriorityClass(h, NORMAL_PRIORITY_CLASS);
+                CloseHandle(h);
+                if (depth < 2) raise(e.th32ProcessID, depth + 1);
+            }
+    CloseHandle(s);
+}
+void raiseTree(HANDLE proc) {  // une vidéo attendue passe avant une vidéo préparée
+    SetPriorityClass(proc, NORMAL_PRIORITY_CLASS);
+    if (const DWORD id = GetProcessId(proc)) raise(id, 0);
+}
+int runCapture(const std::wstring& cmd, std::string& out, DWORD timeoutMs, const std::atomic<bool>* cancel) {
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE r = nullptr, w = nullptr;
+    if (!CreatePipe(&r, &w, &sa, 1 << 16)) return -1;
+    SetHandleInformation(r, HANDLE_FLAG_INHERIT, 0);
+    PROCESS_INFORMATION pi{};
+    bool ok = launch(cmd, w, w, pi);
+    CloseHandle(w);
+    if (!ok) { CloseHandle(r); return -1; }
+    const ULONGLONG end = GetTickCount64() + timeoutMs;
+    DWORD code = (DWORD)-2;
+    for (;;) {
+        DWORD avail = 0;
+        if (!PeekNamedPipe(r, nullptr, 0, nullptr, &avail, nullptr)) break;  // fini
+        if (avail) {
+            char b[4096];
+            DWORD got = 0;
+            if (!ReadFile(r, b, std::min<DWORD>(avail, sizeof(b)), &got, nullptr) || !got) break;
+            if (out.size() < 4u << 20) out.append(b, got);
+            continue;
+        }
+        if ((cancel && *cancel) || GetTickCount64() > end) { killTree(pi.hProcess); break; }
+        Sleep(15);
+    }
+    WaitForSingleObject(pi.hProcess, 3000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(r);
+    return (int)code;
+}
+
+static std::atomic<bool> g_noHw{false};
+
+// ---- Une lecture : ses fils, ses tuyaux, sa carte son
+constexpr int kRate = 48000, kBlock = kRate / 25, kBlocks = 6;  // blocs de 40 ms
+constexpr int kFps = 30;
+constexpr size_t kMaxFrames = 10;
+struct Player::Run {
+    std::atomic<bool> stop{false};  // plus personne ne veut de cette lecture : ne redevient jamais faux
+    std::atomic<bool> end{false};   // fin de cet essai
+    std::atomic<bool> videoDone{false}, audioDone{false};
+    bool fromCache = false, hw = true, again = false;
+    std::mutex mx;
+    std::condition_variable cv;
+    std::deque<FrameP> frames, spare;
+    std::vector<int16_t> ring = std::vector<int16_t>(kRate * 2 * 2);  // 2 s
+    size_t rd = 0, wr = 0;  // en échantillons (gauche et droite comptent chacun)
+    size_t have() const { return wr - rd; }
+    HANDLE ff = nullptr;
+};
+
+void Player::play(const Vid& v, int quality, double from) {
+    std::lock_guard<std::mutex> l(m_ctl);
+    drop(PS::Resolving);
+    {
+        std::lock_guard<std::mutex> k(m_mx);
+        m_vid = std::make_shared<Vid>(v), m_title.clear(), m_channel.clear(), m_error.clear(), m_now.reset();
+    }
+    m_quality = quality, m_live = false, m_duration = 0, m_paused = false, m_clickAt = GetTickCount64();
+    begin(from, false, 0);
+}
+void Player::drop(PS next) {  // l'ancienne lecture finit seule, sans bloquer le jeu ; elle ne touche plus à rien
+    std::lock_guard<std::mutex> k(m_mx);
+    if (m_run) {
+        m_run->stop = true, m_run->end = true;
+        m_run->cv.notify_all();
+        m_run.reset();
+    }
+    m_state = next;
+}
+bool Player::put(Run& r, PS s) {  // l'état, sauf si on est passé à autre chose
+    std::lock_guard<std::mutex> l(m_mx);
+    if (r.stop) return false;
+    m_state = s;
+    return true;
+}
+void Player::begin(double from, bool resolved, int delay) {
+    auto r = m_run = std::make_shared<Run>();
+    m_base = from, m_clock = 0, m_dropped = 0;
+    const int q = m_quality;
+    std::thread([this, r, from, resolved, q, delay] {
+        if (delay) Sleep(delay);
+        main(r, from, resolved, q);
+    }).detach();
+}
+void Player::stop() {
+    std::lock_guard<std::mutex> l(m_ctl);
+    drop(PS::Idle);
+    std::lock_guard<std::mutex> k(m_mx);
+    m_now.reset();
+}
+void Player::seek(double t) {
+    std::lock_guard<std::mutex> l(m_ctl);
+    if (m_live || m_state == PS::Idle || m_state == PS::Resolving || m_state == PS::Error) return;
+    double d = m_duration;
+    if (d > 0) t = std::min(t, d - 2);
+    m_paused = false;
+    // touche gardée enfoncée : on ne lance ffmpeg que pour le dernier saut
+    const ULONGLONG now = GetTickCount64();
+    const int delay = now - m_seekAt < 500 ? 200 : 0;
+    m_seekAt = now;
+    drop(PS::Buffering);
+    begin(std::max(0.0, t), true, delay);
+}
+void Player::setPaused(bool p) { m_paused = p; }
+FrameP Player::frame() { std::lock_guard<std::mutex> l(m_mx); return m_now; }
+void Player::fail(Run& r, const std::string& why) {
+    {
+        std::lock_guard<std::mutex> l(m_mx);
+        if (r.stop) return;
+        m_error = why, m_state = PS::Error;
+    }
+    tvLog("erreur : %s", why.c_str());
+}
+
+bool Player::resolve(Run& r, int quality) {
+    Vid v;
+    {
+        std::lock_guard<std::mutex> l(m_mx);
+        if (r.stop) return false;
+        v = *m_vid;
+    }
+    Stream s;
+    if (!resolveStream(v, quality, s, &r.stop)) {
+        fail(r, s.error.empty() ? "Impossible d'ouvrir cette vidéo" : s.error);
+        return false;
+    }
+    std::lock_guard<std::mutex> l(m_mx);
+    if (r.stop) return false;
+    r.fromCache = GetTickCount64() - s.at > 60000;
+    m_title = s.title, m_channel = s.channel, m_ua = s.ua, m_v = s.v, m_a = s.a;
+    m_live = s.live, m_duration = s.live ? 0 : s.duration;
+    return true;
+}
+
+// Lit exactement N octets d'un tuyau nommé. Faux à la fin du flux ou à l'arrêt.
+struct PipeIn {
+    HANDLE h = INVALID_HANDLE_VALUE, ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ~PipeIn() {
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        CloseHandle(ev);
+    }
+    bool create(const std::wstring& name, DWORD buf) {
+        h = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, buf, 0, nullptr);
+        return h != INVALID_HANDLE_VALUE;
+    }
+    bool wait(OVERLAPPED& o, DWORD& got, const std::atomic<bool>& stop, HANDLE proc) {
+        for (;;) {
+            DWORD w = WaitForSingleObject(ev, 100);
+            if (w == WAIT_OBJECT_0) return GetOverlappedResult(h, &o, &got, FALSE);
+            const bool dead = proc && WaitForSingleObject(proc, 0) == WAIT_OBJECT_0;
+            if (stop || dead) {
+                if (dead && WaitForSingleObject(ev, 200) == WAIT_OBJECT_0) return GetOverlappedResult(h, &o, &got, FALSE);
+                CancelIo(h);
+                GetOverlappedResult(h, &o, &got, TRUE);
+                return false;
+            }
+        }
+    }
+    bool connect(const std::atomic<bool>& stop, HANDLE proc) {
+        OVERLAPPED o{};
+        o.hEvent = ev;
+        ResetEvent(ev);
+        DWORD got = 0;
+        if (ConnectNamedPipe(h, &o)) return true;
+        if (GetLastError() == ERROR_PIPE_CONNECTED) return true;
+        return GetLastError() == ERROR_IO_PENDING && wait(o, got, stop, proc);
+    }
+    size_t read(void* p, size_t n, const std::atomic<bool>& stop) {
+        size_t at = 0;
+        while (at < n) {
+            OVERLAPPED o{};
+            o.hEvent = ev;
+            ResetEvent(ev);
+            DWORD got = 0;
+            if (!ReadFile(h, (char*)p + at, (DWORD)std::min<size_t>(n - at, 1 << 20), nullptr, &o)) {
+                if (GetLastError() != ERROR_IO_PENDING) break;
+            }
+            if (!wait(o, got, stop, nullptr) || !got) break;
+            at += got;
+        }
+        return at;
+    }
+};
+
+void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int quality) {
+    if (!resolved && !resolve(*r, quality)) return;
+    r->end = false;
+    if (!put(*r, PS::Buffering)) return;  // après « end = false » : un arrêt entre les deux se voit ici
+    {
+        std::lock_guard<std::mutex> l(r->mx);
+        r->videoDone = r->audioDone = false, r->rd = r->wr = 0, r->frames.clear();
+    }
+    const int H = quality, W = (quality * 16 / 9 + 1) & ~1;
+    static std::atomic<int> serial{0};
+    const std::wstring base = L"\\\\.\\pipe\\vicetv-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++serial);
+    PipeIn vp, ap;
+    if (!vp.create(base + L"-v", 1 << 20) || !ap.create(base + L"-a", 1 << 17)) return fail(*r, "Erreur Windows (tuyau)");
+    const bool hw = r->hw && !g_noHw;
+    std::wstring v, a, ua;
+    {
+        std::lock_guard<std::mutex> l(m_mx);
+        v = wide(m_v), a = wide(m_a), ua = wide(m_ua);
+    }
+    auto input = [&](const std::wstring& u) {
+        std::wstring o;
+        if (u.rfind(L"http", 0) == 0) {
+            o += L" -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -rw_timeout 20000000 -probesize 500000 -analyzeduration 0 -fpsprobesize 0";
+            if (u.find(L".m3u8") != std::wstring::npos) o += L" -http_multiple 0";  // la même connexion sert à tout, 0,2 s de gagnées
+            // une rediffusion d'un direct pas encore fini commence quand même au début
+            if (!m_live && u.find(L".m3u8") != std::wstring::npos) o += L" -live_start_index 0";
+            if (!ua.empty()) o += L" -user_agent " + quoteArg(ua);
+        }
+        if (from > 0.5) o += L" -ss " + std::to_wstring(from);
+        return o + L" -i " + quoteArg(u);
+    };
+    const std::wstring size = std::to_wstring(W) + L":" + std::to_wstring(H);
+    std::wstring cmd = quoteArg(g_paths.ffmpeg) + L" -hide_banner -nostdin -loglevel error -threads 2" + (hw ? L" -hwaccel d3d11va" : L"") + input(v) + (a.empty() ? L"" : input(a)) +
+                       L" -map 0:v:0 -vf " + quoteArg(L"fps=" + std::to_wstring(kFps) + L":start_time=0,scale=" + size + L":force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=" + size + L":(ow-iw)/2:(oh-ih)/2,format=bgra") +
+                       L" -f rawvideo -y " + quoteArg(base + L"-v") + L" -map " + (a.empty() ? L"0:a:0" : L"1:a:0") +
+                       L" -af aresample=async=1:first_pts=0 -ac 2 -ar 48000 -f s16le -y " + quoteArg(base + L"-a");
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE err = CreateFileW((g_paths.dir + L"\\ffmpeg.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, 0, nullptr);
+    PROCESS_INFORMATION pi{};
+    bool ok = launch(cmd, err, err, pi);
+    CloseHandle(err);
+    if (!ok) return fail(*r, "ffmpeg introuvable (mod radio)");
+    r->ff = pi.hProcess;
+    const ULONGLONG t0 = GetTickCount64();
+
+    // le son : tuyau -> réserve de 2 s
+    std::thread at([&, r] {
+        std::vector<int16_t> b(kBlock * 2);
+        if (ap.connect(r->end, r->ff))
+            for (;;) {
+                size_t n = ap.read(b.data(), b.size() * 2, r->end) / 2;
+                std::unique_lock<std::mutex> l(r->mx);
+                r->cv.wait(l, [&] { return r->end || r->ring.size() - r->have() >= n; });
+                if (r->end) break;
+                for (size_t i = 0; i < n; i++) r->ring[(r->wr + i) % r->ring.size()] = b[i];
+                r->wr += n;
+                l.unlock();
+                if (n < b.size()) break;
+            }
+        r->audioDone = true;
+        r->cv.notify_all();
+    });
+    // l'image : tuyau -> 10 images d'avance au plus
+    std::thread vt([&, r] {
+        uint64_t n = 0;
+        if (vp.connect(r->end, r->ff))
+            for (;; n++) {
+                FrameP f;
+                {
+                    std::unique_lock<std::mutex> l(r->mx);
+                    // pleine : on attend, sauf si le son manque (ffmpeg attend alors qu'on lise l'image)
+                    r->cv.wait(l, [&] { return r->end || r->frames.size() < kMaxFrames || (!r->audioDone && r->have() < size_t(kBlock) && !m_paused); });
+                    if (r->end) break;
+                    if (r->frames.size() >= kMaxFrames) r->spare.push_back(r->frames.front()), r->frames.pop_front(), m_dropped++;
+                    for (auto it = r->spare.begin(); it != r->spare.end(); ++it)
+                        if (it->use_count() == 1) { f = *it; r->spare.erase(it); break; }
+                }
+                if (!f) f = std::make_shared<Frame>(), f->w = W, f->h = H, f->px.resize(size_t(W) * H);
+                if (vp.read(f->px.data(), f->px.size() * 4, r->end) < f->px.size() * 4) break;
+                f->t = double(n) / kFps, f->serial = ++m_serial;
+                std::lock_guard<std::mutex> l(r->mx);
+                r->frames.push_back(f);
+            }
+        r->videoDone = true;
+        r->cv.notify_all();
+    });
+
+    // la carte son donne l'heure ; l'image suit
+    HWAVEOUT wo = nullptr;
+    WAVEFORMATEX wf{WAVE_FORMAT_PCM, 2, kRate, kRate * 4, 4, 16, 0};
+    const bool opened = waveOutOpen(&wo, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR;
+    bool sound = opened;
+    if (!sound) tvLog("pas de carte son : l'image suit l'horloge de Windows");
+    std::vector<int16_t> blocks[kBlocks];
+    WAVEHDR hd[kBlocks]{};
+    for (int i = 0; i < kBlocks; i++) {
+        blocks[i].resize(kBlock * 2);
+        hd[i].lpData = (LPSTR)blocks[i].data(), hd[i].dwBufferLength = kBlock * 4;
+        if (sound) waveOutPrepareHeader(wo, &hd[i], sizeof(WAVEHDR));
+        hd[i].dwFlags |= WHDR_DONE;
+    }
+    bool started = false, wasPaused = false, lost = !sound;
+    size_t lostRead = 0;
+    float vol = m_volume;
+    double wall = 0;
+    ULONGLONG last = GetTickCount64(), report = last;
+    int shown = 0;
+    ULONGLONG lastShown = last;
+    bool stuck = false;
+    timeBeginPeriod(1);
+    ULONGLONG moved = last;
+    double lastClock = 0;
+    while (!r->end) {
+        const ULONGLONG now = GetTickCount64();
+        const bool p = m_paused;
+        if (p != wasPaused) {
+            if (sound) p ? waveOutPause(wo) : waveOutRestart(wo);
+            wasPaused = p;
+            r->cv.notify_all();
+        }
+        size_t have, nf;
+        {
+            std::lock_guard<std::mutex> l(r->mx);
+            have = r->have(), nf = r->frames.size();
+        }
+        if (!started) {
+            if ((have >= size_t(kBlock) * 2 * 8 || r->audioDone) && (nf >= 3 || r->videoDone) && (nf || have)) {
+                started = true, moved = now;
+                if (!hw && r->hw == false) g_noHw = true;  // il marche là où la carte graphique refusait
+                if (!put(*r, PS::Playing)) break;
+                const ULONGLONG click = m_clickAt.exchange(0);
+                if (click) tvLog("première image %.1f s après le clic (adresse %.1f s, ouverture %.1f s), %dx%d", (now - click) / 1000.0, (t0 - click) / 1000.0, (now - t0) / 1000.0, W, H);
+                else tvLog("lecture au bout de %llu ms, %dx%d", now - t0, W, H);
+            } else if (r->videoDone && r->audioDone) {
+                break;
+            } else if (now - t0 > 25000) {
+                break;
+            } else {
+                Sleep(10);
+                last = now;
+                continue;
+            }
+        }
+        if (sound && !p)
+            for (int i = 0; i < kBlocks; i++) {
+                if (!(hd[i].dwFlags & WHDR_DONE)) continue;
+                const float want = m_volume;
+                bool put = false;
+                {
+                    std::lock_guard<std::mutex> l(r->mx);
+                    const size_t n = blocks[i].size(), k = std::min(n, r->have());
+                    if (k == n || (r->audioDone && !(r->videoDone && r->frames.empty()))) {
+                        for (size_t j = 0; j < n; j++) {
+                            const float g = vol + (want - vol) * float(j) / n;  // pas de clic quand le volume bouge
+                            blocks[i][j] = j < k ? (int16_t)(r->ring[(r->rd + j) % r->ring.size()] * g) : 0;
+                        }
+                        r->rd += k, put = true;
+                    }
+                }
+                if (!put) break;
+                vol = want;
+                hd[i].dwFlags &= ~WHDR_DONE;
+                if (waveOutWrite(wo, &hd[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) hd[i].dwFlags |= WHDR_DONE;
+                r->cv.notify_all();
+            }
+        if (!p) wall += (now - last) / 1000.0;
+        last = now;
+        if (sound) {  // casque débranché : l'heure du son s'arrête, celle de Windows prend la suite
+            if (m_clock != lastClock || p || !have) lastClock = m_clock, moved = now;
+            else if (now - moved > 3000) sound = false, lost = true, wall = lastClock, tvLog("la carte son ne répond plus");
+        }
+        if (lost) {  // plus de son : on vide quand même la réserve
+            std::lock_guard<std::mutex> l(r->mx);
+            const size_t due = size_t(std::max(0.0, wall - lastClock) * kRate) * 2;
+            if (due > lostRead) { const size_t k = std::min(due - lostRead, r->have()); r->rd += k, lostRead += k, r->cv.notify_all(); }
+        }
+        double clock = wall;
+        if (sound) {
+            MMTIME t{};
+            t.wType = TIME_SAMPLES;
+            waveOutGetPosition(wo, &t, sizeof(t));
+            clock = t.wType == TIME_SAMPLES ? t.u.sample / double(kRate) : t.u.cb / double(kRate * 4);
+        }
+        {
+            std::lock_guard<std::mutex> k(m_mx);
+            if (!r->stop) m_clock = clock;
+        }
+        {
+            FrameP f;
+            std::unique_lock<std::mutex> l(r->mx);
+            while (!r->frames.empty() && r->frames.front()->t <= clock) {
+                if (f) r->spare.push_back(f), m_dropped++;
+                f = r->frames.front();
+                r->frames.pop_front();
+            }
+            const bool over = r->videoDone && r->frames.empty() && (r->audioDone && !r->have());
+            l.unlock();
+            if (f || p || !started || r->videoDone) lastShown = now;
+            if (f) {
+                shown++;
+                FrameP old;
+                {
+                    std::lock_guard<std::mutex> k(m_mx);
+                    old = m_now;
+                    if (!r->stop) m_now = f;
+                }
+                if (old) {
+                    std::lock_guard<std::mutex> k(r->mx);
+                    if (r->spare.size() < 4 && old->w == W && old->h == H) r->spare.push_back(old);
+                }
+                r->cv.notify_all();
+            }
+            if (over) break;
+            if (m_live && now - lastShown > 4000 && clock > 2) {  // le son continue mais l'image est figée (vu sur Twitch après une pub)
+                stuck = true;
+                break;
+            }
+        }
+        if (now - report > 30000) {
+            tvLog("30 s : %d images montrées, %d sautées, réserve %d images et %.1f s de son", shown, (int)m_dropped, (int)nf, have / 2.0 / kRate);
+            report = now, shown = 0;
+        }
+        Sleep(p ? 30 : 6);
+    }
+    timeEndPeriod(1);
+    r->end = true;
+    r->cv.notify_all();
+    const bool alive = WaitForSingleObject(r->ff, 0) != WAIT_OBJECT_0;
+    TerminateProcess(r->ff, 0);
+    if (opened) {
+        waveOutReset(wo);
+        for (auto& h : hd) waveOutUnprepareHeader(wo, &h, sizeof(WAVEHDR));
+        waveOutClose(wo);
+    }
+    at.join();
+    vt.join();
+    CloseHandle(r->ff);
+    r->ff = nullptr;
+    if (r->stop) return;
+    if (stuck) {
+        const double at2 = m_live ? 0 : from + m_clock;
+        tvLog("image figée : on relance la lecture%s", hw ? "" : " (processeur)");
+        static ULONGLONG before = 0;
+        if (GetTickCount64() - before < 60000) r->hw = false;  // deux fois de suite : la carte graphique n'aime pas ce flux
+        before = GetTickCount64();
+        {
+            std::lock_guard<std::mutex> l(m_mx);
+            if (r->stop) return;
+            m_base = at2, m_clock = 0;
+        }
+        return main(r, at2, true, quality);
+    }
+    if (started) {
+        if (put(*r, PS::Ended)) tvLog("fin de la vidéo");
+        return;
+    }
+    // pas d'image. Le réseau, une adresse trop vieille, ou la carte graphique ?
+    std::string why;
+    if (FILE* f = _wfopen((g_paths.dir + L"\\ffmpeg.log").c_str(), L"rb")) {
+        char b[1500];
+        why.assign(b, fread(b, 1, sizeof(b), f));
+        fclose(f);
+    }
+    for (char& c : why) if ((unsigned char)c < ' ') c = ' ';
+    bool net = alive;
+    for (const char* k : {"HTTP error", "Server returned", "Failed to resolve", "Connection", "timed out", "I/O error"}) net |= why.find(k) != std::string::npos;
+    tvLog("ffmpeg n'a rien donné : %s", why.substr(0, 300).c_str());
+    if (hw && !net) {
+        r->hw = false;
+        tvLog("nouvel essai avec le processeur");
+        return main(r, from, true, quality);
+    }
+    Vid cur;
+    {
+        std::lock_guard<std::mutex> l(m_mx);
+        if (r->stop) return;
+        cur = *m_vid;
+    }
+    resolveForget(cur, quality);
+    if ((r->fromCache || resolved) && !r->again) {  // l'adresse avait servi ou attendu : on en demande une neuve, une fois
+        r->again = true;
+        tvLog("adresse périmée ? on en demande une neuve");
+        return main(r, from, false, quality);
+    }
+    fail(*r, "La vidéo ne démarre pas");
+}

@@ -1,0 +1,80 @@
+// Lecteur : yt-dlp trouve l'adresse du flux, ffmpeg le décode avec la carte graphique, l'image et le son arrivent
+// par deux tuyaux. Le son sert d'horloge. Aucun navigateur.
+#pragma once
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mmsystem.h>
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+std::wstring wide(const std::string& s);
+std::string utf8(const std::wstring& s);
+void tvLog(const char* fmt, ...);
+
+struct Paths { std::wstring dir, ytdlp, ffmpeg, tools; };
+extern Paths g_paths;
+
+// Lance un programme caché et rend ce qu'il écrit. Le rend plus tôt si CANCEL passe à vrai.
+bool launchPiped(const std::wstring& cmd, HANDLE& proc, HANDLE& in, HANDLE& out);  // entrée et sortie par tuyaux
+void killTree(HANDLE proc);
+void raiseTree(HANDLE proc);  // priorité normale, enfants compris
+int runCapture(const std::wstring& cmd, std::string& out, DWORD timeoutMs, const std::atomic<bool>* cancel);
+std::wstring quoteArg(const std::wstring& a);
+
+struct Frame { int w, h; std::vector<uint32_t> px; double t; uint64_t serial; };
+typedef std::shared_ptr<Frame> FrameP;
+
+enum class PS { Idle, Resolving, Buffering, Playing, Ended, Error };
+
+struct Vid;
+struct Stream;
+class Player {
+public:
+    ~Player() { stop(); }
+    void play(const Vid& v, int quality, double from = 0);
+    void stop();
+    void seek(double t);
+    void setPaused(bool p);
+    bool paused() const { return m_paused; }
+    void setVolume(float v) { m_volume = v; }
+    PS state() const { return m_state; }
+    bool live() const { return m_live; }
+    double duration() const { return m_duration; }
+    double position() const { return m_base + m_clock; }
+    std::string title() { std::lock_guard<std::mutex> l(m_mx); return m_title; }
+    std::string channel() { std::lock_guard<std::mutex> l(m_mx); return m_channel; }
+    std::string error() { std::lock_guard<std::mutex> l(m_mx); return m_error; }
+    FrameP frame();  // l'image du moment (la même tant qu'elle ne change pas)
+    int dropped() const { return m_dropped; }
+private:
+    struct Run;
+    void begin(double from, bool resolved, int delay);
+    void drop(PS next);
+    bool put(Run& r, PS s);
+    void main(std::shared_ptr<Run> r, double from, bool resolved, int quality);
+    bool resolve(Run& r, int quality);
+    void fail(Run& r, const std::string& why);
+    std::mutex m_ctl;   // play, stop, seek
+    std::mutex m_mx;    // textes et images
+    std::shared_ptr<Run> m_run;
+    std::shared_ptr<Vid> m_vid;
+    std::string m_title, m_channel, m_error, m_v, m_a, m_ua;
+    FrameP m_now;
+    int m_quality = 480;
+    ULONGLONG m_seekAt = 0;
+    std::atomic<ULONGLONG> m_clickAt{0};
+    std::atomic<PS> m_state{PS::Idle};
+    std::atomic<bool> m_live{false}, m_paused{false};
+    std::atomic<double> m_duration{0}, m_base{0}, m_clock{0};
+    std::atomic<float> m_volume{0.8f};
+    std::atomic<int> m_dropped{0};
+    std::atomic<uint64_t> m_serial{0};
+};

@@ -1,0 +1,156 @@
+﻿==============================================================
+  ViceTV 2.5
+  YouTube et Twitch directement dans GTA VI
+  Mod créé par xolde
+==============================================================
+
+ViceTV ajoute une vraie appli de vidéos dans le jeu. Tu l'ouvres sur
+le téléphone de ton personnage, ou sur les télés du jeu, et tu regardes
+YouTube et Twitch sans jamais quitter ta partie.
+
+
+CE QUE LE MOD APPORTE
+---------------------
+- Une appli ViceTV sur le téléphone, avec son icône ronde à côté des
+  autres applis du jeu.
+- YouTube : recherche, propositions, vidéos par thème (musique, gaming,
+  humour, foot, ciné, actu, auto, podcast).
+- Twitch : les directs français, la recherche de chaînes et la page de
+  chaque chaîne avec ses rediffusions et ses clips, même quand elle est
+  hors ligne.
+- Les télés du jeu : ViceTV s'affiche dans l'écran même de la télé.
+- 5 façons de regarder : sur le téléphone, en paysage, en plein écran,
+  sur une télé, ou dans un coin de l'écran pendant que tu joues.
+- Favoris, vidéo suivante, avance et recul de 10 secondes, volume.
+- Lecture d'un lien YouTube ou Twitch copié.
+- Qualité au choix : 360p, 480p, 720p ou 1080p.
+- Tout se fait au clavier ou à la manette, et tout est en français.
+
+
+CE QU'IL FAUT
+-------------
+- GTA VI, version Xbox Series 1.0.2.1, en mode histoire.
+- ViceHook 0.29.2 ou plus récent. Il est dans ce zip : l'installateur
+  te propose de l'ajouter si tu ne l'as pas.
+- Windows 10 ou 11 et une connexion internet.
+- Le mod Homestead est un plus, pas une obligation : il ajoute le
+  changement de chaîne sur les télés.
+
+Le mod a été fait et testé avec VODKA 0.9.1.
+
+
+INSTALLATION
+------------
+1. Ferme le jeu.
+2. Clic droit sur le zip, puis "Extraire tout".
+3. Dans le dossier extrait, double-clique sur Installer.bat.
+   Il trouve ton jeu tout seul et copie le mod au bon endroit.
+   Si ViceHook manque, il te propose de l'installer en même temps.
+   Si Windows affiche un avertissement, c'est parce que le fichier
+   n'est pas signé.
+4. Lance le jeu, charge ta partie et appuie sur F5.
+
+Pour une mise à jour, refais pareil : tes réglages et tes favoris sont
+gardés.
+
+À la main, si tu préfères : copie tout ce que contient le dossier
+"mods" du zip dans le dossier "mods" de ton jeu. Si tu n'as pas
+ViceHook, copie aussi fichiers\ViceHook\ViceHook.dll au même endroit.
+
+Tu dois obtenir :
+   mods\ViceHook.dll
+   mods\ViceTV.asi
+   mods\ViceTV\tools\yt-dlp.exe
+   mods\ViceTV\tools\ffmpeg.exe
+   mods\ViceTV\tools\deno.exe
+
+
+COMMENT ÇA MARCHE
+-----------------
+Ouvrir l'appli
+   Sors le téléphone et choisis l'icône ViceTV, ou appuie sur F5.
+
+Se déplacer
+   Flèches ou croix de la manette ... choisir
+   Entrée ou A ...................... valider
+   Retour arrière ou B .............. revenir
+   Tab ou LB / RB ................... changer d'onglet
+
+Pendant une vidéo
+   F5 deux fois ..................... pause / lecture
+   F5 gardée 1 seconde .............. tout arrêter
+   F ou Y, dans le lecteur .......... plein écran / paysage
+   Espace ........................... pause / lecture
+
+À la manette, une fois l'appli fermée
+   LB + RB ensemble ................. pause / lecture
+   LB + RB gardées 1 seconde ........ quitter la vidéo
+
+En cherchant une autre vidéo dans l'appli
+   La vidéo en cours reste dans la barre du bas, avec un bouton pause
+   (Y ou Espace) et une croix pour la quitter (X ou Suppr).
+   Dans l'onglet Favoris, X et Suppr retirent le favori choisi.
+
+Regarder sur une télé du jeu
+   Mets-toi devant une télé et appuie sur F5.
+   Avec Homestead, allume la télé et change de chaîne : ViceTV est la
+   chaîne d'après.
+   Du rose passe à gauche puis à droite pendant 1 à 2 secondes : c'est
+   normal, le mod vérifie que l'image est bien dans l'écran.
+   F5 te rend les commandes et la vidéo continue. Plus tu t'éloignes,
+   plus le son baisse.
+
+Regarder en jouant
+   Dans le lecteur, choisis "Coin", ou "Paysage" puis F5.
+
+
+LES RÉGLAGES
+------------
+Dans l'onglet Réglages de l'appli : qualité, volume, touche de l'appli
+(F5, F1, B, P ou M), image et lumière de la télé.
+Si ton PC peine, baisse la qualité. En plein écran, monte en 720p ou
+1080p pour une image plus nette.
+
+
+EN CAS DE PROBLÈME
+------------------
+- Rien ne se passe avec F5 : vérifie que ViceHook.dll est bien dans le
+  même dossier que ViceTV.asi, ou relance Installer.bat.
+- "Il manque yt-dlp ou ffmpeg" : le dossier ViceTV\tools n'a pas été
+  copié, ou ton antivirus a retiré un fichier.
+- L'antivirus râle : le mod n'est pas signé et il s'ajoute au jeu, ce
+  qui peut suffire à déclencher une alerte. Si tu as un doute, fais
+  analyser le fichier avant de l'utiliser.
+- YouTube ne marche plus du tout : remplace ViceTV\tools\yt-dlp.exe par
+  la dernière version : https://github.com/yt-dlp/yt-dlp/releases
+- L'image sur la télé pose problème : Réglages, "Image sur la télé",
+  choisis "Par-dessus".
+- Pour demander de l'aide, envoie le fichier ViceTV\vicetv.log.
+
+
+BON À SAVOIR
+------------
+- Les pubs Twitch passent, et les rediffusions réservées aux abonnés
+  restent réservées aux abonnés.
+- Le téléphone en paysage est dessiné à l'écran : le jeu ne permet pas
+  de tourner celui que le personnage tient.
+- Le mod ne demande aucun compte ni mot de passe. Tes favoris et tes
+  recherches restent sur ton PC, dans le dossier ViceTV.
+- Pour le désinstaller : supprime ViceTV.asi et le dossier ViceTV.
+  Garde ViceHook si tu as d'autres mods.
+
+
+REMERCIEMENTS
+-------------
+ViceTV est un mod de fan, sans lien avec Rockstar, YouTube ou Twitch.
+Il s'appuie sur ces outils libres, fournis tels quels, avec leurs
+licences dans le dossier "fichiers\licences" :
+   ViceHook (0x000NULL) ... https://github.com/0x000NULL/vicehook
+   VISE (letilav0) ........ méthode pour l'icône du téléphone
+   yt-dlp ................. https://github.com/yt-dlp/yt-dlp
+   FFmpeg ................. https://ffmpeg.org  (version LGPL, compilée
+                            par https://github.com/BtbN/FFmpeg-Builds)
+   Deno ................... https://deno.com
+
+
+                                              ViceTV, créé par xolde
