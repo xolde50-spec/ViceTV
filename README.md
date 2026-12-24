@@ -26,6 +26,11 @@ Mod made by **xolde**. Story mode only.
 
 <img src="images/settings.png" alt="The ViceTV settings page on the phone" width="260">
 
+## New in 3.5
+
+- Auto volume: every video, song and stream plays at about the same level (you can turn it off in the Settings)
+- Radio mode: the next song starts right away, without the 5-second countdown
+
 ## New in 3.4
 
 - In a car, Y only gets you out, even with the app open
@@ -97,13 +102,13 @@ In front of a TV in the game, press **F5** to put ViceTV on it. With the Homeste
 Windows or your antivirus may show a warning: the files are not signed, and a mod attaches to the game while it runs. To check that you have the right zip, compare its fingerprint:
 
 ```powershell
-Get-FileHash "ViceTV-3.4-par-xolde.zip"
+Get-FileHash "ViceTV-3.5-par-xolde.zip"
 ```
 
 | File | SHA-256 |
 |---|---|
-| ViceTV-3.4-par-xolde.zip | `f5e0d609ea76c221cfeda51e77d94dbc097bad7d0b1e59c9687c039eb8a3474d` |
-| ViceTV.asi | `2d5f8f173c3a7cd9d6d901370dae718cbd1faeb2357b64540e45990a1aaab631` |
+| ViceTV-3.5-par-xolde.zip | `9fbe74f8647e1748d05ef6464dc271db47615ffb8fbc2371a7ae657aa41ccc86` |
+| ViceTV.asi | `eb19240bc456601009b2bbc4972ddf8efb8dbaa471030271dffbd14cb649e191` |
 
 ## Good to know
 

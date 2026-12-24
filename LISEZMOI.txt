@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.4
+  ViceTV 3.5
   YouTube et Twitch directement dans GTA VI
   Mod créé par xolde
 ==============================================================
@@ -144,7 +144,8 @@ Regarder en jouant
 Le mode radio, pour conduire
    Dans le lecteur, choisis "Radio", puis range le téléphone : le son
    continue sans image. C'est aussi le mode le plus léger pour ton PC.
-   Les vidéos s'enchaînent et leur titre s'affiche à l'écran.
+   Les vidéos s'enchaînent sans compte à rebours et leur titre s'affiche
+   à l'écran.
    Rappuie sur "Radio" pour retrouver l'image au même endroit.
    Si la radio de la voiture joue en même temps, éteins-la.
 
@@ -154,6 +155,9 @@ LES RÉGLAGES
 Dans l'onglet Réglages de l'appli : langue, qualité, volume, touche de l'appli
 (F5, F1, B, P ou M), image et lumière de la télé,
 enchaînement des vidéos.
+"Volume automatique" met toutes les vidéos, musiques et directs à peu
+près au même niveau. Si tout te paraît moins fort qu'avant, monte le
+volume.
 La qualité change aussi pendant une vidéo, après quelques secondes.
 Si ton PC peine, baisse-la. En plein écran, monte en 720p ou
 1080p pour une image plus nette.

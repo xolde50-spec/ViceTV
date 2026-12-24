@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -43,6 +44,7 @@ enum class PS { Idle, Resolving, Buffering, Playing, Ended, Error };
 
 struct Vid;
 struct Stream;
+class Loud;
 class Player {
 public:
     ~Player() { stop(); }
@@ -54,6 +56,7 @@ public:
     void soundOnly(bool on);  // la radio : le son seul, rien à décoder ni à dessiner. À dire à chaque tour, ça ne coûte rien
     bool radio() const { return m_sound; }
     void setVolume(float v) { m_volume = v; }
+    void setLevel(bool on) { m_level = on; }  // volume automatique : toutes les vidéos au même niveau
     PS state() const { return m_state; }
     bool live() const { return m_live; }
     int quality() const { return m_quality; }
@@ -80,13 +83,15 @@ private:
     std::mutex m_mx;    // textes et images
     std::shared_ptr<Run> m_run;
     std::shared_ptr<Vid> m_vid;
+    std::shared_ptr<Loud> m_loud;                        // le niveau de la vidéo en cours
+    std::map<std::string, std::shared_ptr<Loud>> m_louds;  // et celui des précédentes
     std::string m_title, m_channel, m_error, m_v, m_a, m_ua;
     FrameP m_now, m_next[2];
     int m_quality = 480;
     ULONGLONG m_seekAt = 0;
     std::atomic<ULONGLONG> m_clickAt{0}, m_readyAt{0};
     std::atomic<PS> m_state{PS::Idle};
-    std::atomic<bool> m_live{false}, m_paused{false}, m_sound{false}, m_soundNow{false};
+    std::atomic<bool> m_live{false}, m_paused{false}, m_sound{false}, m_soundNow{false}, m_level{true};
     std::atomic<double> m_duration{0}, m_base{0}, m_clock{0};
     std::atomic<float> m_volume{0.8f};
     std::atomic<int> m_dropped{0};

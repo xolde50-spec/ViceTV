@@ -1,7 +1,7 @@
 #pragma code_page(65001)
 1 VERSIONINFO
-FILEVERSION 3,4,0,0
-PRODUCTVERSION 3,4,0,0
+FILEVERSION 3,5,0,0
+PRODUCTVERSION 3,5,0,0
 BEGIN
  BLOCK "StringFileInfo"
  BEGIN
@@ -9,10 +9,10 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "xolde"
    VALUE "FileDescription", "ViceTV, YouTube et Twitch dans GTA VI, créé par xolde"
-   VALUE "FileVersion", "3.4"
+   VALUE "FileVersion", "3.5"
    VALUE "LegalCopyright", "créé par xolde"
    VALUE "ProductName", "ViceTV"
-   VALUE "ProductVersion", "3.4"
+   VALUE "ProductVersion", "3.5"
   END
  END
  BLOCK "VarFileInfo"

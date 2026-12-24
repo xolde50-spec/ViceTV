@@ -186,6 +186,7 @@ static const char* const kWords[][kLangCount] = {
     {"créé par xolde", "made by xolde", "creado por xolde", "erstellt von xolde", "criado por xolde", "creato da xolde", "autor: xolde", "автор: xolde", "yapan: xolde", "作者：xolde", "制作：xolde", "제작: xolde"},
     {"ou", "or", "o", "oder", "ou", "o", "lub", "или", "veya", "或", "または", "또는"},
     {"Pause", "Pause", "Pausa", "Pause", "Pausa", "Pausa", "Pauza", "Пауза", "Duraklat", "暂停", "一時停止", "일시정지"},
+    {"Volume automatique", "Auto volume", "Volumen automático", "Auto-Lautstärke", "Volume automático", "Volume automatico", "Automatyczna głośność", "Автогромкость", "Otomatik ses", "自动音量", "自動音量", "자동 음량"},
 };
 const char* T(const char* fr) {
     if (!g_lang) return fr;

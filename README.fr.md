@@ -26,6 +26,11 @@ Mod créé par **xolde**. Mode histoire uniquement.
 
 <img src="images/reglages.png" alt="La page Réglages de ViceTV sur le téléphone" width="260">
 
+## Les nouveautés de la 3.5
+
+- Volume automatique : toutes les vidéos, musiques et directs sortent à peu près au même niveau (ça se coupe dans les Réglages)
+- Mode radio : le titre suivant part tout de suite, sans les 5 secondes de compte à rebours
+
 ## Les nouveautés de la 3.4
 
 - En voiture, Y sert uniquement à descendre, même avec l'appli ouverte
@@ -97,13 +102,13 @@ Devant une télé du jeu, appuie sur **F5** pour y mettre ViceTV. Avec le mod Ho
 Windows ou ton antivirus peuvent afficher un avertissement : les fichiers ne sont pas signés, et un mod s'ajoute au jeu pendant qu'il tourne. Pour vérifier que ton zip est le bon, compare son empreinte :
 
 ```powershell
-Get-FileHash "ViceTV-3.4-par-xolde.zip"
+Get-FileHash "ViceTV-3.5-par-xolde.zip"
 ```
 
 | Fichier | SHA-256 |
 |---|---|
-| ViceTV-3.4-par-xolde.zip | `f5e0d609ea76c221cfeda51e77d94dbc097bad7d0b1e59c9687c039eb8a3474d` |
-| ViceTV.asi | `2d5f8f173c3a7cd9d6d901370dae718cbd1faeb2357b64540e45990a1aaab631` |
+| ViceTV-3.5-par-xolde.zip | `9fbe74f8647e1748d05ef6464dc271db47615ffb8fbc2371a7ae657aa41ccc86` |
+| ViceTV.asi | `eb19240bc456601009b2bbc4972ddf8efb8dbaa471030271dffbd14cb649e191` |
 
 ## Bon à savoir
 

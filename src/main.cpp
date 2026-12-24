@@ -21,10 +21,10 @@
 HMODULE g_mod;
 static Player* g_player;  // jamais détruit : ses fils peuvent finir après nous
 
-constexpr const char* kVersion = "3.4";
+constexpr const char* kVersion = "3.5";
 
 // ---- Réglages et fichiers
-struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; bool langSet = false, chain = true; std::string keyName = "F5"; } g_set;
+struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; bool langSet = false, chain = true, level = true; std::string keyName = "F5"; } g_set;
 static std::vector<Vid> g_fav;
 static std::vector<Tv> g_tvs;
 static std::vector<std::string> g_history;
@@ -66,11 +66,11 @@ static bool setKey(const std::string& v) {
     return true;
 }
 static void saveSettings() {
-    char b[900];
+    char b[1200];
     snprintf(b, sizeof(b),
-             "; ViceTV\r\n; language : en, fr, es, de, pt, it, pl, ru, tr, zh, ja, ko\r\nlangue=%s\r\n; qualite : 360, 480, 720 ou 1080\r\nqualite=%d\r\nvolume=%d\r\n"
+             "; ViceTV\r\n; language : en, fr, es, de, pt, it, pl, ru, tr, zh, ja, ko\r\nlangue=%s\r\n; qualite : 360, 480, 720 ou 1080\r\nqualite=%d\r\nvolume=%d\r\n; toutes les videos au meme niveau / same loudness : 0, 1\r\nvolume_auto=%d\r\n"
              "; touche qui ouvre l'appli : une lettre, ou F1 a F12\r\ntouche_rapide=%s\r\n; si l'image de la tele glisse quand tu tournes la camera : 0, 1, 2 ou 3\r\nretard=%d\r\n; l'image dans l'ecran meme de la tele : 1, ou dessinee par-dessus : 0\r\nintegre=%d\r\nlumiere=%d\r\n; enchainer les videos / autoplay : 0, 1\r\nenchainer=%d\r\n",
-             kLangs[g_lang].code, g_set.quality, g_set.volume, g_set.keyName.c_str(), g_set.delay, g_set.inside, g_set.light, g_set.chain);
+             kLangs[g_lang].code, g_set.quality, g_set.volume, g_set.level, g_set.keyName.c_str(), g_set.delay, g_set.inside, g_set.light, g_set.chain);
     writeAll(g_paths.dir + L"\\ViceTV.ini", b);
 }
 static void loadSettings() {
@@ -84,6 +84,7 @@ static void loadSettings() {
         if (k == "langue" || k == "language") g_lang = langNamed(v), g_set.langSet = true;
         else if (k == "qualite") g_set.quality = n <= 360 ? 360 : n <= 480 ? 480 : n <= 720 ? 720 : 1080;
         else if (k == "volume") g_set.volume = std::clamp(n, 0, 100);
+        else if (k == "volume_auto") g_set.level = n != 0;
         else if (k == "retard") g_set.delay = std::clamp(n, 0, 3);
         else if (k == "integre") g_set.inside = n != 0;
         else if (k == "lumiere") g_set.light = std::clamp(n, 0, 2);
@@ -1254,9 +1255,9 @@ static void tellVersion() {  // dite une seule fois par version ; la ligne des R
     writeAll(f, v);
     showNotification(("ViceTV " + v + T(" est sortie ! Réglages, tout en bas")).c_str());
 }
-static float g_sx = 20, g_sw = 472;  // où sont les lignes des réglages
+static float g_sx = 20, g_sw = 472, g_sh = 62;  // où sont les lignes des réglages
 static void setting(uint32_t id, int ic, const char* name, const std::string& value, float& y, std::function<bool(int)> side, std::function<void()> act) {
-    const float H = g_big ? 52 : 62, m = H / 2;  // sur la télé, tout doit tenir en 720
+    const float H = g_sh, m = H / 2;
     const bool f = wd(id, g_sx, y, g_sw, H, false, act ? act : [side] { side(1); }, side);
     rbox(g_sx, y, g_sw, H, f ? 0x262C37FF : kCard, 16);
     if (f) ring(g_sx, y, g_sw, H, kAccent, 16, 2.5f);
@@ -1271,7 +1272,11 @@ static void drawSet() {
     if (g_big) txtMid(T("Réglages"), 136, 52, 32, kText, 0, 2);
     else header(T("Réglages"));
     float y = 96;
-    if (g_tvOn && !g_remote && g_ecran != Ecran::Oui) setting(6006, IcMove, T("Ajuster l'image sur cette télé"), "", y, nullptr, [] { g_fix = true; });
+    const bool adjust = g_tvOn && !g_remote && g_ecran != Ecran::Oui;
+    const std::string nv = newVersion();
+    const int rows = 10 + adjust + !nv.empty();
+    g_sh = g_big ? std::min(52.f, 590.f / rows - 6) : std::min(62.f, 714.f / rows - 8);  // tout tient au-dessus de la barre du bas
+    if (adjust) setting(6006, IcMove, T("Ajuster l'image sur cette télé"), "", y, nullptr, [] { g_fix = true; });
     setting(6009, IcGlobe, T("Langue"), kLangs[g_lang].name, y, [](int d) {
         const int at = g_lang == 1 ? 0 : g_lang == 0 ? 1 : g_lang, to = (at + d + kLangCount) % kLangCount;  // l'anglais d'abord
         g_lang = to == 0 ? 1 : to == 1 ? 0 : to, g_chip = 0, g_latin = false, g_dirty = true;
@@ -1285,6 +1290,7 @@ static void drawSet() {
         return true;
     }, nullptr);
     setting(6001, IcVolume, T("Volume"), std::to_string(g_set.volume) + " %", y, [](int d) { g_set.volume = std::clamp(g_set.volume + d * 5, 0, 100), saveSettings(); return true; }, nullptr);
+    setting(6012, IcVolume, T("Volume automatique"), g_set.level ? T("Oui") : T("Non"), y, [](int) { g_set.level = !g_set.level, saveSettings(); return true; }, nullptr);
     setting(6002, IcKey, T("Touche de l'appli"), g_set.keyName, y, [](int d) {
         const char* k[] = {"F5", "F1", "B", "P", "M"};  // T sert au mode Spooner de Kerosene
         int i = 0;
@@ -1302,7 +1308,7 @@ static void drawSet() {
         else note(T("Copie d'abord un lien YouTube ou Twitch"));
     });
     setting(6005, IcErase, T("Effacer mes recherches"), std::to_string(g_history.size()), y, nullptr, [] { g_history.clear(), saveHistory(), note(T("Recherches effacées")); });
-    if (std::string nv = newVersion(); !nv.empty()) setting(6011, IcDown, (T("Nouvelle version ") + nv + T(" : voir la page")).c_str(), "", y, nullptr, [] {
+    if (!nv.empty()) setting(6011, IcDown, (T("Nouvelle version ") + nv + T(" : voir la page")).c_str(), "", y, nullptr, [] {
         std::thread([] { ShellExecuteW(nullptr, L"open", L"https://github.com/xolde50-spec/ViceTV/releases/latest", nullptr, nullptr, SW_SHOWNORMAL); }).detach();
         note(T("Page ouverte dans ton navigateur"));
     });
@@ -2569,7 +2575,11 @@ static void chainTick(PS st, ULONGLONG now) {
     std::vector<Vid> q;
     size_t at;
     if (!peekNext(q, at)) { if (now > g_nextAt) g_nextAt = 0, g_dirty = true; return; }
-    if (now < g_nextAt) return resolveAhead(q[at], qualityFor(q[at]));
+    // En radio personne ne lit le compte à rebours : le titre suivant part dès que son adresse est là.
+    static ULONGLONG hop = 0;  // jamais deux fois en 15 secondes : des titres qui s'arrêtent aussitôt ne défilent pas
+    const bool wait = g_outTo != Radio || (hop && now - hop < 15000) || !resolveReady(q[at], qualityFor(q[at]));
+    if (wait && now < g_nextAt) return resolveAhead(q[at], qualityFor(q[at]));
+    hop = now;
     tvLog("enchaînement : %s", q[at].id.c_str());
     playFrom(q, at, g_page != Play);
 }
@@ -2619,7 +2629,7 @@ static void tick() {
     hush();
     phoneTick();
     heldTick(g_player->state(), now), chainTick(g_player->state(), now), qualityTick(g_player->state(), now), tellVersion();
-    g_player->soundOnly(g_outTo == Radio), radioTick(g_player->state());
+    g_player->setLevel(g_set.level), g_player->soundOnly(g_outTo == Radio), radioTick(g_player->state());
     gameTv();
     const bool wasUp = g_phoneUp;
     g_phoneUp = g_ready && phoneScreenOpen();

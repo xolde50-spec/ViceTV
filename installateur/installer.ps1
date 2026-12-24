@@ -1,4 +1,4 @@
-﻿# ViceTV 3.4, créé par xolde : copie le mod dans le dossier "mods" du jeu, et ViceHook s'il manque.
+﻿# ViceTV 3.5, créé par xolde : copie le mod dans le dossier "mods" du jeu, et ViceHook s'il manque.
 param([string]$Dossier, [string[]]$Chercher, [switch]$SansQuestion, [string]$Langue)
 $ErrorActionPreference = 'Stop'
 $ici = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -34,7 +34,7 @@ function Voir($p) { [bool]($p -and [IO.Directory]::Exists($p)) }
 
 Write-Host ''
 Dire '=============================================' 'Magenta'
-Dire (L ' ViceTV 3.4 : YouTube et Twitch dans GTA VI' ' ViceTV 3.4: YouTube and Twitch in GTA VI') 'White'
+Dire (L ' ViceTV 3.5 : YouTube et Twitch dans GTA VI' ' ViceTV 3.5: YouTube and Twitch in GTA VI') 'White'
 Dire (L ' créé par xolde' ' made by xolde') 'White'
 Dire '=============================================' 'Magenta'
 Write-Host ''

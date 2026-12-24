@@ -1,4 +1,5 @@
 #include "player.h"
+#include "loud.h"
 #include "lang.h"
 #include "net.h"
 #include <tlhelp32.h>
@@ -331,6 +332,7 @@ struct Player::Run {
     size_t rd = 0, wr = 0;  // en échantillons (gauche et droite comptent chacun)
     size_t have() const { return wr - rd; }
     HANDLE ff = nullptr;
+    std::shared_ptr<Loud> loud;
 };
 
 void Player::play(const Vid& v, int quality, double from) {
@@ -340,6 +342,10 @@ void Player::play(const Vid& v, int quality, double from) {
         std::lock_guard<std::mutex> k(m_mx);
         m_vid = std::make_shared<Vid>(v), m_title.clear(), m_channel.clear(), m_error.clear(), m_now.reset();
     }
+    if (m_louds.size() > 200) m_louds.clear();
+    auto& known = m_louds[std::to_string(v.kind) + v.id];
+    if (!known) known = std::make_shared<Loud>();
+    m_loud = known;
     m_quality = quality, m_live = false, m_duration = 0, m_paused = false, m_clickAt = GetTickCount64(), m_readyAt = 0;
     begin(from, false, 0);
 }
@@ -362,6 +368,7 @@ void Player::begin(double from, bool resolved, int delay) {
     auto r = m_run = std::make_shared<Run>();
     m_base = from, m_clock = 0, m_dropped = 0;
     m_soundNow = r->sound = m_sound;
+    r->loud = m_loud;
     const int q = m_quality;
     std::thread([this, r, from, resolved, q, delay] {
         if (delay) Sleep(delay);
@@ -570,9 +577,11 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     std::thread at([&, r] {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         std::vector<int16_t> b(kBlock * 2);
+        Meter meter;
         if (ap.connect(r->end, r->ff))
             for (;;) {
                 size_t n = ap.read(b.data(), b.size() * 2, r->end) / 2;
+                meter.feed(b.data(), n, [&](double lufs) { r->loud->add(lufs, m_live); });  // en avance sur ce qu'on entend
                 std::unique_lock<std::mutex> l(r->mx);
                 r->cv.wait(l, [&] { return r->end || r->ring.size() - r->have() >= n; });
                 if (r->end) break;
@@ -628,6 +637,8 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     bool started = false, wasPaused = false, lost = !sound;
     size_t lostRead = 0;
     float vol = m_volume;
+    Level level;
+    std::vector<int16_t> next(kLimStep * 2);
     double wall = 0;
     ULONGLONG last = GetTickCount64(), report = last;
     int shown = 0;
@@ -656,6 +667,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
         if (!started) {
             if ((have >= size_t(kBlock) * 2 * (m_live ? 20 : 8) || r->audioDone) && (nf >= (m_live ? 8u : 3u) || r->videoDone) && (nf || have)) {
                 started = true, moved = now;
+                level.start(m_level ? r->loud->gain() : 0);
                 if (!hw && !snd && r->hw == false) g_noHw = true;  // il marche là où la carte graphique refusait
                 if (!put(*r, PS::Playing)) break;
                 const ULONGLONG click = m_clickAt.exchange(0);
@@ -686,18 +698,19 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
                 if (!(hd[i].dwFlags & WHDR_DONE)) continue;
                 const float want = m_volume;
                 bool put = false;
+                size_t more = 0;
                 {
                     std::lock_guard<std::mutex> l(r->mx);
                     const size_t n = blocks[i].size(), k = std::min(n, r->have());
                     if (k == n || (r->audioDone && (k || !(r->videoDone && r->frames.empty())))) {
-                        for (size_t j = 0; j < n; j++) {
-                            const float g = vol + (want - vol) * float(j) / n;  // pas de clic quand le volume bouge
-                            blocks[i][j] = j < k ? (int16_t)(r->ring[(r->rd + j) % r->ring.size()] * g) : 0;
-                        }
+                        for (size_t j = 0; j < n; j++) blocks[i][j] = j < k ? r->ring[(r->rd + j) % r->ring.size()] : 0;
                         r->rd += k, put = true;
+                        more = std::min(next.size(), r->have());
+                        for (size_t j = 0; j < more; j++) next[j] = r->ring[(r->rd + j) % r->ring.size()];
                     }
                 }
                 if (!put) break;
+                level.run(blocks[i].data(), blocks[i].size(), next.data(), more, vol, want, r->loud->gain(), m_level);  // de VOL à WANT, sans clic
                 vol = want;
                 hd[i].dwFlags &= ~WHDR_DONE;
                 if (waveOutWrite(wo, &hd[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) hd[i].dwFlags |= WHDR_DONE;
@@ -770,8 +783,8 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
             }
         }
         if (now - report > 30000) {
-            if (snd) tvLog("radio, 30 s : réserve %.1f s de son, %d pauses", have / 2.0 / kRate, dryAll);
-            else tvLog("30 s : %d images montrées, %d sautées, réserve %d images et %.1f s de son, %d pauses, plus long trou %llu ms, %d en retard au dessin", shown, (int)m_dropped, (int)nf, have / 2.0 / kRate, dryAll, slowest, g_lateFrames.exchange(0));
+            if (snd) tvLog("radio, 30 s : réserve %.1f s de son, %d pauses, niveau %.1f, réglé de %+.1f dB", have / 2.0 / kRate, dryAll, r->loud->level(), level.db());
+            else tvLog("30 s : %d images montrées, %d sautées, réserve %d images et %.1f s de son, %d pauses, plus long trou %llu ms, %d en retard au dessin, niveau %.1f, réglé de %+.1f dB", shown, (int)m_dropped, (int)nf, have / 2.0 / kRate, dryAll, slowest, g_lateFrames.exchange(0), r->loud->level(), level.db());
             report = now, shown = 0, slowest = 0;
         }
         Sleep(p ? 30 : 6);
