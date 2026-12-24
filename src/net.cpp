@@ -11,7 +11,7 @@
 #include <map>
 #include <set>
 #include "json.h"
-#include "main.h"
+#include "vh.h"
 
 static HINTERNET session() {
     static HINTERNET s = [] {
@@ -607,7 +607,7 @@ struct Tool {
     int quality = 0;
     ULONGLONG born = 0;
 };
-static std::atomic<int> g_warmN{1};  // un seul au repos, trois quand l'appli sert
+static std::atomic<int> g_warmN{1};  // un seul au repos, deux quand l'appli sert
 static std::mutex g_wm;
 static std::vector<Tool> g_warm;
 static std::atomic<bool> g_keepWarm{false};

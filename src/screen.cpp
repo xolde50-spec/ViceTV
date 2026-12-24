@@ -4,7 +4,7 @@
 #include <dxgi1_4.h>
 #include <cmath>
 #include <cstring>
-#include "main.h"
+#include "vh.h"
 #include "tvscreen.h"
 
 float len(V3 a) { return std::sqrt(dot(a, a)); }
@@ -71,11 +71,11 @@ float4 PS(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
   return float4(lerp(c, l, t), lerp(1.0f, s.a, k.w));
 }
 )";
-constexpr int kRing = 6;
+constexpr int kRing = 6, kTex = 2;  // les images d'avance attendent dans UP ; TEX, celles de la carte, ne servent qu'une à la fois
 struct Layer {  // une image envoyée à la carte : la vidéo, ou l'appli par-dessus
-    int w = 0, h = 0, at = 0;
+    int w = 0, h = 0, at = 0, shown = 0;  // AT : la case d'UP, SHOWN : celle de TEX
     bool filled = false;
-    ID3D12Resource *tex[kRing]{}, *up[kRing]{};
+    ID3D12Resource *tex[kTex]{}, *up[kRing]{};
     uint8_t* map[kRing]{};
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
     uint64_t serial = 0;
@@ -115,7 +115,7 @@ static void fillThread() {
             if (todo) slot = (slot + 1) % kRing, g_slotOf[slot] = 0;
         }
         if (!todo) { fill.unlock(); Sleep(4); continue; }
-        for (int i = 0; i < y.h; i++) memcpy(y.map[slot] + size_t(i) * y.fp.Footprint.RowPitch, &todo->px[size_t(i) * y.w], size_t(y.w) * 4);
+        for (int i = 0; i < y.h; i++) frameRow(*todo, i, (uint32_t*)(y.map[slot] + size_t(i) * y.fp.Footprint.RowPitch));
         std::lock_guard<std::mutex> l(g_mx);
         g_slotOf[slot] = todo->serial;
     }
@@ -198,9 +198,9 @@ static bool pipeline(ID3D12Device* d, uint32_t fmt) {
 static bool textures(int which, int w, int h) {
     Layer& y = g.lay[which];
     for (int i = 0; i < kRing; i++) {
-        if (y.tex[i]) g_old.push_back({y.tex[i], GetTickCount64()});
+        if (i < kTex && y.tex[i]) g_old.push_back({y.tex[i], GetTickCount64()}), y.tex[i] = nullptr;
         if (y.up[i]) g_old.push_back({y.up[i], GetTickCount64()});
-        y.tex[i] = y.up[i] = nullptr;
+        y.up[i] = nullptr;
     }
     y.w = w, y.h = h, y.filled = false, y.serial = 0;
     D3D12_RESOURCE_DESC td{};
@@ -213,10 +213,11 @@ static bool textures(int which, int w, int h) {
     bd.Width = total, bd.Height = 1, bd.DepthOrArraySize = 1, bd.MipLevels = 1, bd.SampleDesc.Count = 1, bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     for (int i = 0; i < kRing; i++) {
         D3D12_HEAP_PROPERTIES hd{D3D12_HEAP_TYPE_DEFAULT}, hu{D3D12_HEAP_TYPE_UPLOAD};
-        HRESULT hr = g.dev->CreateCommittedResource(&hd, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&y.tex[i]));
+        HRESULT hr = i < kTex ? g.dev->CreateCommittedResource(&hd, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&y.tex[i])) : S_OK;
         if (SUCCEEDED(hr)) hr = g.dev->CreateCommittedResource(&hu, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&y.up[i]));
         if (SUCCEEDED(hr)) hr = y.up[i]->Map(0, nullptr, (void**)&y.map[i]);
         if (FAILED(hr)) return die("texture", hr);
+        if (i >= kTex) continue;
         D3D12_CPU_DESCRIPTOR_HANDLE c = g.heap->GetCPUDescriptorHandleForHeapStart();
         c.ptr += SIZE_T(which * kRing + i) * g.step;
         g.dev->CreateShaderResourceView(y.tex[i], nullptr, c);
@@ -246,12 +247,13 @@ static bool feedLayer(ID3D12GraphicsCommandList* cl, int which, const FrameP& f)
         if (at >= 0) y.at = at;
         else {
             y.at = (y.at + 1) % kRing;
-            for (int i = 0; i < f->h; i++) memcpy(y.map[y.at] + size_t(i) * y.fp.Footprint.RowPitch, &f->px[size_t(i) * f->w], size_t(f->w) * 4);
+            for (int i = 0; i < f->h; i++) frameRow(*f, i, (uint32_t*)(y.map[y.at] + size_t(i) * y.fp.Footprint.RowPitch));
         }
+        y.shown = (y.shown + 1) % kTex;
         D3D12_RESOURCE_BARRIER b{};
-        b.Transition = {y.tex[y.at], 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
+        b.Transition = {y.tex[y.shown], 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
         cl->ResourceBarrier(1, &b);
-        D3D12_TEXTURE_COPY_LOCATION dst{y.tex[y.at], D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}}, src{y.up[y.at], D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+        D3D12_TEXTURE_COPY_LOCATION dst{y.tex[y.shown], D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}}, src{y.up[y.at], D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
         dst.SubresourceIndex = 0, src.PlacedFootprint = y.fp;
         cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
@@ -310,7 +312,7 @@ static void onPresent(const VhPresent* in, void*) {
         cl->SetPipelineState(g.pso);
         cl->SetGraphicsRoot32BitConstants(0, 24, k, 0);
         D3D12_GPU_DESCRIPTOR_HANDLE gh = g.heap->GetGPUDescriptorHandleForHeapStart();
-        gh.ptr += UINT64(i * kRing + g.lay[i].at) * g.step;
+        gh.ptr += UINT64(i * kRing + g.lay[i].shown) * g.step;
         cl->SetGraphicsRootDescriptorTable(1, gh);
         cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         cl->DrawInstanced(4, 1, 0, 0);

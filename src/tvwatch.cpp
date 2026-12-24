@@ -11,7 +11,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
-#include "main.h"
+#include "vh.h"
 #include "natives.h"
 
 void tvLog(const char* fmt, ...);

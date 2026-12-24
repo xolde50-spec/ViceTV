@@ -1,4 +1,4 @@
-﻿# ViceTV 3.5, créé par xolde : copie le mod dans le dossier "mods" du jeu, et ViceHook s'il manque.
+﻿# ViceTV 3.6, créé par xolde : copie le mod dans le dossier "mods" du jeu, et ViceHook s'il manque.
 param([string]$Dossier, [string[]]$Chercher, [switch]$SansQuestion, [string]$Langue)
 $ErrorActionPreference = 'Stop'
 $ici = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -34,7 +34,7 @@ function Voir($p) { [bool]($p -and [IO.Directory]::Exists($p)) }
 
 Write-Host ''
 Dire '=============================================' 'Magenta'
-Dire (L ' ViceTV 3.5 : YouTube et Twitch dans GTA VI' ' ViceTV 3.5: YouTube and Twitch in GTA VI') 'White'
+Dire (L ' ViceTV 3.6 : YouTube et Twitch dans GTA VI' ' ViceTV 3.6: YouTube and Twitch in GTA VI') 'White'
 Dire (L ' créé par xolde' ' made by xolde') 'White'
 Dire '=============================================' 'Magenta'
 Write-Host ''
@@ -193,6 +193,30 @@ if ($mettre) {
         if ((Get-FileHash -LiteralPath $notre).Hash -ne (Get-FileHash -LiteralPath $leur).Hash) { throw (L 'fichier mal copié.' 'bad copy.') }
     } catch { Fin (L "ViceHook n'a pas pu être installé : $($_.Exception.Message) Vérifie que le jeu est fermé et que ton antivirus n'a rien bloqué, puis relance." "ViceHook could not be installed: $($_.Exception.Message) Check that the game is closed and that your antivirus blocked nothing, then start again.") }
     Dire (L 'ViceHook 0.29.2 est installé.' 'ViceHook 0.29.2 is installed.') 'Green'
+}
+
+# ---- Une autre copie de ViceTV dans ce jeu ? VISE range les mods dans « plugins » : les deux tourneraient ensemble.
+$jeuDir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($cible).TrimEnd('\', '/'))
+foreach ($d in 'plugins', 'mods', 'scripts', '') {
+    $autre = $(if ($d) { Join-Path $jeuDir $d } else { $jeuDir })
+    $double = Join-Path $autre 'ViceTV.asi'
+    if ($autre.TrimEnd('\', '/') -ieq [IO.Path]::GetFullPath($cible).TrimEnd('\', '/') -or -not [IO.File]::Exists($double)) { continue }
+    try {
+        # ses réglages, favoris et historique viennent avec, s'il n'y en a pas déjà ici
+        $la = Join-Path $autre 'ViceTV'; $ici2 = Join-Path $cible 'ViceTV'
+        if (Voir $la) {
+            [void][IO.Directory]::CreateDirectory($ici2)
+            foreach ($f in [IO.Directory]::GetFiles($la)) {
+                $v = Join-Path $ici2 ([IO.Path]::GetFileName($f))
+                if ([IO.Path]::GetExtension($f) -in '.ini', '.txt' -and -not [IO.File]::Exists($v)) { Copy-Item -LiteralPath $f -Destination $v }
+            }
+        }
+        Move-Item -LiteralPath $double -Destination "$double.old" -Force
+        Dire (L "Une autre copie de ViceTV était dans « $(Split-Path -Leaf $autre) » : mise de côté (ViceTV.asi.old). Deux copies se gênent." "Another copy of ViceTV was in ""$(Split-Path -Leaf $autre)"": set aside (ViceTV.asi.old). Two copies get in each other's way.") 'Yellow'
+    } catch { Dire (L "Supprime $double : deux copies de ViceTV se gênent." "Delete $double : two copies of ViceTV get in each other's way.") 'Yellow' }
+}
+if ([IO.File]::Exists((Join-Path $jeuDir 'vise_core.dll'))) {
+    Dire (L 'VISE est installé : garde ViceTV et ViceHook dans « mods ». Tes autres mods peuvent rester dans « plugins » (VISE 0.9.9 ou plus récent).' 'VISE is installed: keep ViceTV and ViceHook in "mods". Your other mods can stay in "plugins" (VISE 0.9.9 or newer).') 'Yellow'
 }
 
 # ---- Copie, puis vérification. Les réglages et les favoris déjà là ne sont pas touchés.

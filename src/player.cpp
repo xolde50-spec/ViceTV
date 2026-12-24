@@ -1,5 +1,6 @@
 #include "player.h"
 #include "loud.h"
+#include "pixels.h"
 #include "lang.h"
 #include "net.h"
 #include <tlhelp32.h>
@@ -310,11 +311,18 @@ constexpr int kFps = 30;
 constexpr size_t kMaxFrames = 10;
 std::atomic<int> g_lateFrames{0};
 std::atomic<bool> g_lowWanted{false};
+void frameRow(const Frame& f, int y, uint32_t* out) {
+    if (f.yuv.empty()) memcpy(out, &f.px[size_t(y) * f.w], size_t(f.w) * 4);
+    else nv12Row(&f.yuv[size_t(y) * f.w], &f.yuv[size_t(f.h + y / 2) * f.w], f.w, out, false);
+}
 void lowRes(const Frame& f, std::vector<uint32_t>& o) {
     o.resize(512 * 288);
     const uint32_t sx = (f.w << 16) / 512, sy = (f.h << 16) / 288;
+    static thread_local std::vector<uint32_t> line;
+    line.resize(f.w);
     for (int y = 0; y < 288; y++) {
-        const uint32_t* s = &f.px[size_t((y * sy + sy / 2) >> 16) * f.w];
+        const uint32_t* s = line.data();
+        frameRow(f, (y * sy + sy / 2) >> 16, line.data());
         uint32_t* d = &o[size_t(y) * 512];
         for (uint32_t x = 0, p = sx / 2; x < 512; x++, p += sx) d[x] = s[p >> 16] | 0xFF000000u;
     }
@@ -554,7 +562,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     };
     const std::wstring size = std::to_wstring(W) + L":" + std::to_wstring(H);
     std::wstring cmd = quoteArg(g_paths.ffmpeg) + L" -hide_banner -nostdin -loglevel error -threads 2" + (hw ? L" -hwaccel d3d11va" : L"") + input(v) + (a.empty() ? L"" : input(a)) +
-                       L" -map 0:v:0 -vf " + quoteArg(L"fps=" + std::to_wstring(kFps) + L":start_time=0,scale=" + size + L":force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=" + size + L":(ow-iw)/2:(oh-ih)/2,format=bgra") +
+                       L" -map 0:v:0 -vf " + quoteArg(L"fps=" + std::to_wstring(kFps) + L":start_time=0,scale=" + size + L":force_original_aspect_ratio=decrease:flags=fast_bilinear:force_divisible_by=2:out_color_matrix=bt709:out_range=tv,format=nv12,pad=" + size + L":(ow-iw)/2:(oh-ih)/2") +
                        L" -f rawvideo -y " + quoteArg(base + L"-v") + L" -map " + (a.empty() ? L"0:a:0" : L"1:a:0") +
                        L" -af aresample=async=1:first_pts=0 -ac 2 -ar 48000 -f s16le -y " + quoteArg(base + L"-a");
     if (snd) cmd = quoteArg(g_paths.ffmpeg) + L" -hide_banner -nostdin -loglevel error -threads 1" + input(a.empty() ? v : a) + L" -map 0:a:0 -vn -af aresample=async=1:first_pts=0 -ac 2 -ar 48000 -f s16le -y " + quoteArg(base + L"-a");
@@ -609,8 +617,8 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
                     for (auto it = r->spare.begin(); it != r->spare.end(); ++it)
                         if (it->use_count() == 1) { f = *it; r->spare.erase(it); break; }
                 }
-                if (!f) f = std::make_shared<Frame>(), f->w = W, f->h = H, f->px.resize(size_t(W) * H);
-                if (vp.read(f->px.data(), f->px.size() * 4, r->end) < f->px.size() * 4) break;
+                if (!f) f = std::make_shared<Frame>(), f->w = W, f->h = H, f->yuv.resize(size_t(W) * H * 3 / 2);
+                if (vp.read(f->yuv.data(), f->yuv.size(), r->end) < f->yuv.size()) break;
                 f->t = double(n) / kFps, f->serial = ++m_serial, f->lowOk = g_lowWanted;
                 if (f->lowOk) lowRes(*f, f->low);
                 std::lock_guard<std::mutex> l(r->mx);
@@ -644,7 +652,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     int shown = 0;
     ULONGLONG lastShown = last, drawnAt = last;
     bool stuck = false;
-    timeBeginPeriod(1);
+    if (!snd) timeBeginPeriod(1);
     ULONGLONG moved = last;
     double lastClock = 0;
     // Réserve vide : on s'arrête une fois, le temps de la refaire, au lieu de repartir aussitôt et de saccader sans fin.
@@ -787,9 +795,9 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
             else tvLog("30 s : %d images montrées, %d sautées, réserve %d images et %.1f s de son, %d pauses, plus long trou %llu ms, %d en retard au dessin, niveau %.1f, réglé de %+.1f dB", shown, (int)m_dropped, (int)nf, have / 2.0 / kRate, dryAll, slowest, g_lateFrames.exchange(0), r->loud->level(), level.db());
             report = now, shown = 0, slowest = 0;
         }
-        Sleep(p ? 30 : 6);
+        Sleep(p ? 30 : snd ? 20 : 6);  // la radio n'a pas d'image à montrer à l'heure
     }
-    timeEndPeriod(1);
+    if (!snd) timeEndPeriod(1);
     r->end = true;
     r->cv.notify_all();
     const bool alive = WaitForSingleObject(r->ff, 0) != WAIT_OBJECT_0;

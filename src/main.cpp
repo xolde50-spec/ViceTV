@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <random>
 #include <shellapi.h>
+#include <psapi.h>
+#include "vh.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -21,7 +23,7 @@
 HMODULE g_mod;
 static Player* g_player;  // jamais détruit : ses fils peuvent finir après nous
 
-constexpr const char* kVersion = "3.5";
+constexpr const char* kVersion = "3.6";
 
 // ---- Réglages et fichiers
 struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; bool langSet = false, chain = true, level = true; std::string keyName = "F5"; } g_set;
@@ -2640,7 +2642,8 @@ static void tick() {
     else if (g_phoneUp) onPhone = true;
     else if (onPhone && now - phoneSeen > 600) closeApp();
     if (phoneTileChosen() && g_phoneUp && !g_on && !g_place && !g_focus) g_tvOn ? remote() : (openApp(true), backToVideo()), g_dirty = true;
-    resolverWarm(g_on ? 3 : g_phoneUp || g_tvOn || g_place || g_focus || st != PS::Idle || (g_openedAt && now - g_openedAt < 60000) ? 1 : 0, g_set.quality);
+    // Un yt-dlp tout prêt pèse des dizaines de Mo : deux quand l'appli sert, aucun pendant qu'on regarde ou qu'on écoute, appli fermée.
+    resolverWarm(g_on ? 2 : g_phoneUp || g_place || (st != PS::Idle && st != PS::Playing) || (g_openedAt && now - g_openedAt < 60000) ? 1 : 0, g_set.quality);
     if (g_on) g_openedAt = now;
     netImagePump();
 
@@ -2775,16 +2778,71 @@ static void tick() {
 }
 
 static std::atomic<ULONGLONG> g_beat{0};
+// ---- Une seule copie à la fois. VISE range les mods dans « plugins » : après une mise à jour, l'ancienne copie y restait et la
+// nouvelle allait dans « mods ». Les deux tournaient ensemble : F5 ouvrait celle qui ne jouait rien, sans mettre l'autre en pause.
+struct Seul { int version; volatile LONG stop; volatile LONG64 beat; };
+extern "C" __declspec(dllexport) Seul ViceTVSeul{};
+static std::atomic<bool> g_double{false};
+static int versionNumber() { int a = 0, b = 0; sscanf(kVersion, "%d.%d", &a, &b); return a * 1000 + b; }
+static bool claimAlone() {  // faux : une copie au moins aussi récente tourne déjà
+    static HMODULE all[2048];
+    DWORD n = 0;
+    if (!K32EnumProcessModules(GetCurrentProcess(), all, sizeof(all), &n)) return true;
+    for (DWORD i = 0; i < std::min<DWORD>(n / sizeof(HMODULE), 2048); i++) {
+        wchar_t p[1024];
+        if (all[i] == g_mod || !GetModuleFileNameW(all[i], p, 1024)) continue;
+        const wchar_t* f = wcsrchr(p, L'\\');
+        f = f ? f + 1 : p;
+        const size_t len = wcslen(f);
+        if (len < 10 || _wcsnicmp(f, L"ViceTV", 6) || _wcsicmp(f + len - 4, L".asi")) continue;
+        if (auto o = (Seul*)(void*)GetProcAddress(all[i], "ViceTVSeul")) {
+            if (o->stop || !o->beat || GetTickCount64() - (ULONGLONG)o->beat > 3000) continue;  // arrêtée, ou laissée là par un rechargement des mods
+            if (o->version >= ViceTVSeul.version) return false;
+            InterlockedExchange(&o->stop, 1);
+            tvLog("une copie plus ancienne de ViceTV tournait : arrêtée");
+        } else if (!g_double.exchange(true)) {  // 3.5 ou avant : elle ne sait pas s'arrêter seule, ViceHook le fait
+            scriptUnregister(all[i]);
+            tvLog("ViceTV est installé en double : l'ancienne copie est arrêtée");
+        }
+    }
+    return true;
+}
+static std::string doubleName() {  // où est l'autre, vu depuis le dossier du jeu
+    const std::wstring mine = g_paths.dir.substr(0, g_paths.dir.find_last_of(L'\\')), game = mine.substr(0, mine.find_last_of(L'\\'));
+    for (const wchar_t* d : {L"\\plugins", L"\\mods", L"\\scripts", L""})
+        if (_wcsicmp((game + d).c_str(), mine.c_str()) && GetFileAttributesW((game + d + L"\\ViceTV.asi").c_str()) != INVALID_FILE_ATTRIBUTES) return utf8((std::wstring(d) + L"\\ViceTV.asi").substr(1));
+    return "ViceTV.asi";
+}
 static void watchdog() {  // le jeu est en pause ou charge : la vidéo attend
-    for (;;) {
+    for (int turn = 0;; turn++) {
         Sleep(200);
+        if (turn < 600 && turn % 15 == 14 && ViceTVSeul.beat && !ViceTVSeul.stop) claimAlone();  // l'autre peut être chargée après nous
         const ULONGLONG b = g_beat;
         if (b && GetTickCount64() - b > 700 && g_player->state() == PS::Playing && !g_player->paused() && !g_player->live()) g_player->setPaused(true), g_autoPaused = true;
     }
 }
+static const char* g_miss = nullptr;  // une fonction absente de ce ViceHook
+static std::atomic<bool> g_ask{false};
+static void onKeyMiss(DWORD k, WORD, BYTE, BOOL, BOOL, BOOL was, BOOL up) { if (k == (DWORD)g_set.key && !was && !up) g_ask = true; }
+static void explain() {  // rien ne peut marcher : on le dit une fois au début, puis à chaque appui sur la touche de l'appli
+    tvLog("ce ViceHook est incomplet (%s manque) : celui de VISE, ou un trop vieux. ViceTV ne démarre pas", g_miss);
+    keyboardHandlerRegister(&onKeyMiss);
+    const ULONGLONG t = GetTickCount64();
+    for (bool first = true;;) {
+        if ((first && GetTickCount64() - t > 8000) || g_ask.exchange(false)) first = false, showNotification(T("ViceTV a besoin du vrai ViceHook (0.29.2 ou plus). Ferme le jeu et relance Installer.bat"));
+        WAIT(100);
+    }
+}
 static void scriptMain() {
+    if (g_miss) explain();
     LARGE_INTEGER t0, t1, fq;
     QueryPerformanceCounter(&t0), QueryPerformanceFrequency(&fq);
+    if (!claimAlone()) {
+        tvLog("une autre copie de ViceTV tourne déjà : celle-ci ne fait rien");
+        InterlockedExchange(&ViceTVSeul.stop, 1);
+        for (;;) WAIT(60000);
+    }
+    InterlockedExchange64(&ViceTVSeul.beat, (LONG64)GetTickCount64());
     keyboardHandlerRegister(&onKey);
     phoneStart();
     tvWatchStart();
@@ -2822,6 +2880,13 @@ static void scriptMain() {
     bool told = false;
     for (;;) {
         g_beat = GetTickCount64();
+        InterlockedExchange64(&ViceTVSeul.beat, (LONG64)g_beat.load());
+        if (ViceTVSeul.stop) {  // une copie plus récente a pris la place
+            stopAll(), openApp(false);
+            for (;;) WAIT(60000);
+        }
+        static bool saidDouble = false;
+        if (g_double && !saidDouble) saidDouble = true, showNotification((T("ViceTV est installé en double. Ferme le jeu et supprime ") + doubleName()).c_str());
         tick();
         if (!told) told = true, QueryPerformanceCounter(&t1), tvLog("premier passage : %.0f ms", (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart);
         WAIT(0);
@@ -2831,6 +2896,9 @@ static void scriptMain() {
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_mod = module;
+        g_miss = lateLoad();
+        ViceTVSeul.version = versionNumber();
+        if (HMODULE o = GetModuleHandleW(L"ViceTV.asi"); !g_miss && o && o != module && !GetProcAddress(o, "ViceTVSeul")) g_double = true, scriptUnregister(o);  // une 3.5 ou plus vieille chargée avant nous : elle ne démarre même pas
         HMODULE pin;  // nos fils tournent encore si ViceHook recharge les mods : le code doit rester là
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)&scriptMain, &pin);
         wchar_t p[1024];

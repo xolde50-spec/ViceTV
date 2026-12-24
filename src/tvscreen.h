@@ -5,7 +5,7 @@
 #include <functional>
 #include "tvwatch.h"
 #include "screen.h"
-#include "main.h"
+#include "vh.h"
 enum class Ecran { Non, Essai, Oui, Rate };
 struct Mur { uint64_t model = 0; Vector3 c{}, n{}; };  // l'écran de la télé visée : son modèle, son centre, sa face
 bool ecranOuvre(const GameTv& tv, const Mur& m);  // fil des scripts : crée la surface et l'accroche

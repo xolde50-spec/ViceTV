@@ -34,7 +34,10 @@ void raiseTree(HANDLE proc);  // priorité normale, enfants compris
 int runCapture(const std::wstring& cmd, std::string& out, DWORD timeoutMs, const std::atomic<bool>* cancel);
 std::wstring quoteArg(const std::wstring& a);
 
-struct Frame { int w, h; std::vector<uint32_t> px; double t; uint64_t serial; std::vector<uint32_t> low; bool lowOk = false; };  // LOW : la même en 512 x 288, pour le téléphone
+// Une image. La vidéo reste comme ffmpeg la donne (NV12, dans YUV : un octet et demi par point au lieu de quatre) ; elle
+// n'est mise en couleurs qu'à l'endroit où elle sert. L'appli dessinée, elle, est déjà en couleurs dans PX.
+struct Frame { int w, h; std::vector<uint32_t> px; double t; uint64_t serial; std::vector<uint32_t> low; bool lowOk = false; std::vector<uint8_t> yuv; };  // LOW : la même en 512 x 288, pour le téléphone
+void frameRow(const Frame& f, int y, uint32_t* out);  // la ligne Y en couleurs, bleu d'abord
 void lowRes(const Frame& f, std::vector<uint32_t>& o);
 extern std::atomic<bool> g_lowWanted;  // la vidéo est sur le téléphone
 typedef std::shared_ptr<Frame> FrameP;

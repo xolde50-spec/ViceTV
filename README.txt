@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.5
+  ViceTV 3.6
   YouTube and Twitch right inside GTA VI
   Mod made by xolde
 ==============================================================
@@ -148,6 +148,12 @@ IF SOMETHING GOES WRONG
 -----------------------
 - F5 does nothing: check that ViceHook.dll is in the same folder as
   ViceTV.asi, or run Installer.bat again.
+- You also use VISE: keep ViceTV and the original ViceHook.dll in the
+  "mods" folder. VISE moves mods to "plugins" and uses its own ViceHook,
+  which ViceTV cannot run on. Installer.bat puts everything back. Your
+  other mods can stay in "plugins" (VISE 0.9.9 or newer).
+- "ViceTV is installed twice": close the game and delete the file named
+  in the message, or run Installer.bat again.
 - "yt-dlp or ffmpeg is missing": the ViceTV\tools folder was not copied,
   or your antivirus removed a file.
 - Your antivirus complains: the mod is not signed and it attaches to the

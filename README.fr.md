@@ -26,6 +26,12 @@ Mod créé par **xolde**. Mode histoire uniquement.
 
 <img src="images/reglages.png" alt="La page Réglages de ViceTV sur le téléphone" width="260">
 
+## Les nouveautés de la 3.6
+
+- Plus léger : moins de processeur et de mémoire pendant une vidéo, surtout sur les télés et en 1080p
+- Corrigé : avec deux copies de ViceTV dans le jeu, F5 ouvrait une deuxième fenêtre au lieu de mettre pause. Une seule tourne maintenant, et l'installateur met l'autre de côté
+- Avec VISE : ViceTV te dit quand il manque le vrai ViceHook, et l'installateur le remet
+
 ## Les nouveautés de la 3.5
 
 - Volume automatique : toutes les vidéos, musiques et directs sortent à peu près au même niveau (ça se coupe dans les Réglages)
@@ -77,6 +83,8 @@ Mod créé par **xolde**. Mode histoire uniquement.
 
 Il te faut GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vicehook) 0.29.2 ou plus récent (inclus dans le zip) et Windows 10 ou 11. Le mod a été testé avec VODKA 0.9.2.
 
+**Tu utilises aussi VISE ?** Garde ViceTV et le vrai ViceHook dans le dossier `mods` : il manque au ViceHook de VISE des fonctions dont ViceTV a besoin. Tes autres mods peuvent rester dans `plugins` (VISE 0.9.9 ou plus récent).
+
 ## Les touches
 
 | Action | Clavier | Manette |
@@ -102,13 +110,13 @@ Devant une télé du jeu, appuie sur **F5** pour y mettre ViceTV. Avec le mod Ho
 Windows ou ton antivirus peuvent afficher un avertissement : les fichiers ne sont pas signés, et un mod s'ajoute au jeu pendant qu'il tourne. Pour vérifier que ton zip est le bon, compare son empreinte :
 
 ```powershell
-Get-FileHash "ViceTV-3.5-par-xolde.zip"
+Get-FileHash "ViceTV-3.6-par-xolde.zip"
 ```
 
 | Fichier | SHA-256 |
 |---|---|
-| ViceTV-3.5-par-xolde.zip | `9fbe74f8647e1748d05ef6464dc271db47615ffb8fbc2371a7ae657aa41ccc86` |
-| ViceTV.asi | `eb19240bc456601009b2bbc4972ddf8efb8dbaa471030271dffbd14cb649e191` |
+| ViceTV-3.6-par-xolde.zip | `e7cd27b3790abd0cd9c6a56350cda33c3b2ec6779939f02f82bf379009e1e30c` |
+| ViceTV.asi | `7a7edb5b532cd2a032773c121ef279931f9eb9d50a2e4d3e3a6f6fb7025ac92c` |
 
 ## Bon à savoir
 

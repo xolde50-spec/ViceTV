@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.5
+  ViceTV 3.6
   YouTube et Twitch directement dans GTA VI
   Mod créé par xolde
 ==============================================================
@@ -167,6 +167,13 @@ EN CAS DE PROBLÈME
 ------------------
 - Rien ne se passe avec F5 : vérifie que ViceHook.dll est bien dans le
   même dossier que ViceTV.asi, ou relance Installer.bat.
+- Tu utilises aussi VISE : garde ViceTV et le vrai ViceHook.dll dans le
+  dossier "mods". VISE range les mods dans "plugins" et utilise son
+  propre ViceHook, avec lequel ViceTV ne marche pas. Installer.bat remet
+  tout en place. Tes autres mods peuvent rester dans "plugins" (VISE
+  0.9.9 ou plus récent).
+- "ViceTV est installé en double" : ferme le jeu et supprime le fichier
+  indiqué dans le message, ou relance Installer.bat.
 - "Il manque yt-dlp ou ffmpeg" : le dossier ViceTV\tools n'a pas été
   copié, ou ton antivirus a retiré un fichier.
 - L'antivirus râle : le mod n'est pas signé et il s'ajoute au jeu, ce

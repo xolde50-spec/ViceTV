@@ -7,8 +7,9 @@
 #include <string>
 #include <vector>
 #include "assets.h"
-#include "main.h"
+#include "vh.h"
 #include "natives.h"
+#include "pixels.h"
 
 extern HMODULE g_mod;
 namespace {
@@ -125,80 +126,72 @@ uint8_t* g_map[kRing] = {};         // mémoire partagée avec la carte graphiqu
 UINT g_pitch = 0;                   // connue une fois cette mémoire créée
 int g_ready = -1;                   // la case prête à partir, ou -1 : l'image est encore dans g_px
 uint64_t g_slotOf[kRing] = {};      // l'image de la vidéo que contient chaque case, 0 pour les autres
-inline uint32_t swap(uint32_t p) { return 0xFF000000u | (p & 0x00FF00) | (p >> 16 & 255) | (p & 255) << 16; }
 // Une télé agrandie par le jeu ne montre que le bas de sa surface, étiré en hauteur : agrandie 1,8 fois, les 55 % du bas
 // (mesuré sur une photo du jeu). On dessine donc tout dans cette partie, et l'image retrouve ses proportions.
 std::atomic<float> g_grow{1};
-void compose(const FrameP& v, const FrameP& u, int splash, std::vector<uint32_t>& out) {
-    out.resize(size_t(kW) * kH);
+void compose(const FrameP& v, const FrameP& u, int splash, uint8_t* to, size_t pitch) {  // écrit ligne par ligne, sans jamais relire : TO est à la carte graphique
     const int top = g_grow > 1.001f ? std::clamp(int(std::lround(kH * (1 - 1 / g_grow))), 0, kH - 200) : 0, rows = kH - top;  // la partie visible
+    static std::vector<uint32_t> o(kW), black(kW, 0xFF000000u);
     if (splash) {
-        for (int y = 0; y < kH; y++) for (int x = 0; x < kW; x++) out[size_t(y) * kW + x] = ((x < kW / 2) == (splash == 1)) ? 0xFF8C66FFu : 0xFF120D0Cu;
         const int s = 220, sy = s * rows / 720, x0 = (kW - s) / 2, y0 = top + (rows - sy) / 2;
-        for (int y = 0; y < sy; y++) for (int x = 0; x < s; x++) {
-            const unsigned char* c = &kAppIcon[(y * 128 / sy * 128 + x * 128 / s) * 4];
-            uint32_t& d = out[size_t(y0 + y) * kW + x0 + x];
-            const int a = c[3];
-            uint32_t o = 0xFF000000u;
-            for (int k = 0; k < 3; k++) o |= uint32_t((c[k] * a + (d >> (k * 8) & 255) * (255 - a)) / 255) << (k * 8);
-            d = o;
+        for (int y = 0; y < kH; y++) {
+            for (int x = 0; x < kW; x++) o[x] = ((x < kW / 2) == (splash == 1)) ? 0xFF8C66FFu : 0xFF120D0Cu;
+            if (y >= y0 && y < y0 + sy) for (int x = 0; x < s; x++) {
+                const unsigned char* c = &kAppIcon[((y - y0) * 128 / sy * 128 + x * 128 / s) * 4];
+                uint32_t& d = o[x0 + x];
+                const int a = c[3];
+                uint32_t p = 0xFF000000u;
+                for (int k = 0; k < 3; k++) p |= uint32_t((c[k] * a + (d >> (k * 8) & 255) * (255 - a)) / 255) << (k * 8);
+                d = p;
+            }
+            memcpy(to + size_t(y) * pitch, o.data(), size_t(kW) * 4);
         }
         return;
     }
+    static uint32_t lut[3][256];
+    static float of = -1;
+    const float want = g_gamma * (g_linear ? 2.2f : 1.f);
+    if (of != want) {
+        of = want;
+        for (int i = 0; i < 256; i++) for (int k = 0; k < 3; k++) lut[k][i] = (k ? 0 : 0xFF000000u) | uint32_t(std::lround(std::pow(i / 255.f, want) * 255)) << (k * 8);
+    }
     // une ligne de garde en haut et en bas ; au-dessus de la partie visible, rien
-    auto mix = [](uint32_t p, uint32_t q, uint32_t w) { return ((((p & 0xFF00FF) * (256 - w) + (q & 0xFF00FF) * w) >> 8) & 0xFF00FF) | ((((p >> 8) & 0xFF00FF) * (256 - w) + ((q >> 8) & 0xFF00FF) * w) & 0xFF00FF00); };
-    static std::vector<uint32_t> row[2], out1(kW), out2(kW);
+    static std::vector<uint32_t> row[2], line, out1(kW), out2(kW);
     int have[2] = {-1, -1};
-    auto across = [&](int y) -> const uint32_t* {  // une ligne de la vidéo, étirée en largeur ; les deux dernières sont gardées
+    auto across = [&](int y) -> const uint32_t* {  // une ligne de la vidéo, à la largeur de la surface ; les deux dernières sont gardées
         const int k = y & 1;
         if (have[k] == y) return row[k].data();
-        have[k] = y, row[k].resize(kW);
-        const uint32_t* a = &v->px[size_t(y) * v->w];
-        const uint32_t step = (uint32_t)((uint64_t(v->w) << 16) / kW);
-        uint32_t x16 = step > 65536 ? step / 2 - 32768 : 0;
-        for (int x = 0; x < kW; x++, x16 += step) {
-            const uint32_t i = x16 >> 16, j = std::min<uint32_t>(i + 1, v->w - 1);
-            row[k][x] = mix(a[i], a[j], (x16 >> 8) & 255);
-        }
+        have[k] = y, row[k].resize(kW), line.resize(v->w);
+        if (v->w == kW) frameRow(*v, y, row[k].data());
+        else frameRow(*v, y, line.data()), stretchRow(line.data(), v->w, row[k].data(), kW);
         return row[k].data();
     };
     const int n = rows - 2;
-    if (top > 2) std::fill(out.begin(), out.begin() + size_t(top - 2) * kW, 0xFF000000u);
-    for (int y = std::max(0, top - 2); y < kH; y++) {
+    int lastA = -1, lastB = -1;
+    uint32_t lastW = 0;
+    for (int y = 0; y < kH; y++) {
+        uint8_t* d = to + size_t(y) * pitch;
+        if (y < top - 2) { memcpy(d, black.data(), size_t(kW) * 4); continue; }
         const int l = std::clamp(y - top - 1, 0, n - 1);
-        const uint32_t* rv = nullptr;
         if (v) {
             const float fy = std::clamp((l + 0.5f) * v->h / n - 0.5f, 0.f, v->h - 1.f);
             const int y0 = (int)fy, y1 = std::min(y0 + 1, v->h - 1);
-            const uint32_t w = (uint32_t)((fy - y0) * 256), *a = across(y0), *b = across(y1);
-            for (int x = 0; x < kW; x++) out1[x] = mix(a[x], b[x], w);
-            rv = out1.data();
-        }
-        const uint32_t* ru = nullptr;
+            const uint32_t w = (uint32_t)((fy - y0) * 256);
+            if (y0 != lastA || y1 != lastB || w != lastW || u) {
+                const uint32_t *a = across(y0), *b = w ? across(y1) : a;
+                mixRow(a, b, w, kW, out1.data()), lastA = y0, lastB = y1, lastW = w;
+            }
+        } else std::fill(out1.begin(), out1.end(), 0);
         if (u && u->w == kW) {
             const float fy = std::clamp((l + 0.5f) * u->h / n - 0.5f, 0.f, u->h - 1.f);
             const int y0 = (int)fy, y1 = std::min(y0 + 1, u->h - 1);
-            const uint32_t w = (uint32_t)((fy - y0) * 256), *a = &u->px[size_t(y0) * kW], *b = &u->px[size_t(y1) * kW];
-            for (int x = 0; x < kW; x++) out2[x] = a[x] == b[x] ? a[x] : mix(a[x], b[x], w);
-            ru = out2.data();
+            mixRow(&u->px[size_t(y0) * kW], &u->px[size_t(y1) * kW], (uint32_t)((fy - y0) * 256), kW, out2.data());
+            overRow(out1.data(), out2.data(), kW);
         }
-        uint32_t* o = &out[size_t(y) * kW];
-        for (int x = 0; x < kW; x++) {
-            uint32_t p = rv ? rv[x] : 0;
-            if (ru) {
-                const uint32_t s = ru[x], a = 255 - (s >> 24);
-                if (a == 0) p = s;
-                else if (s) p = s + ((((p & 0xFF00FF) * a + 0x800080) >> 8 & 0xFF00FF) | (((p >> 8 & 0xFF00FF) * a + 0x800080) & 0xFF00FF00));
-            }
-            o[x] = swap(p);
-        }
+        swapRow(out1.data(), kW, o.data());
+        if (want != 1) for (uint32_t& p : o) p = lut[0][p & 255] | lut[1][p >> 8 & 255] | lut[2][p >> 16 & 255];
+        memcpy(d, o.data(), size_t(kW) * 4);
     }
-    static uint8_t lut[256];
-    static float of = -1;
-    const float want = g_gamma * (g_linear ? 2.2f : 1.f);
-    if (want == 1) return;
-    if (of != want) { of = want; for (int i = 0; i < 256; i++) lut[i] = (uint8_t)std::lround(std::pow(i / 255.f, want) * 255); }
-    for (uint32_t& p : out) p = 0xFF000000u | lut[p & 255] | lut[p >> 8 & 255] << 8 | lut[p >> 16 & 255] << 16;
 }
 void worker() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
@@ -219,10 +212,9 @@ void worker() {
                 if (!todo) g_cv.wait_for(l, std::chrono::milliseconds(4), [&] { return g_wantSerial != did; });
             }
             if (todo) {
-                compose(todo, nullptr, 0, px);
                 slot = (slot + 1) % kRing;
                 { std::lock_guard<std::mutex> l(g_mx); g_slotOf[slot] = 0; if (g_ready == slot) g_ready = -1; }
-                for (int y = 0; y < kH; y++) memcpy(g_map[slot] + size_t(y) * pitch, &px[size_t(y) * kW], size_t(kW) * 4);
+                compose(todo, nullptr, 0, g_map[slot], pitch);
                 std::lock_guard<std::mutex> l(g_mx);
                 g_slotOf[slot] = todo->serial;
                 continue;
@@ -236,15 +228,17 @@ void worker() {
             if (g_wantSerial == did) continue;
             did = g_wantSerial, v = g_video, u = g_ui, sp = g_splash, pitch = g_pitch;
         }
-        compose(v, u, sp, px);
-        if (pitch) {  // 5 Mo à recopier : ici, pour ne pas faire attendre l'image du jeu
+        if (pitch) {  // directement dans la mémoire de la carte, ici : l'image du jeu n'attend pas
             slot = (slot + 1) % kRing;
             { std::lock_guard<std::mutex> l(g_mx); g_slotOf[slot] = 0; if (g_ready == slot) g_ready = -1; }
-            for (int y = 0; y < kH; y++) memcpy(g_map[slot] + size_t(y) * pitch, &px[size_t(y) * kW], size_t(kW) * 4);
+            compose(v, u, sp, g_map[slot], pitch);
+            std::vector<uint32_t>().swap(px);  // ne sert qu'avant que la carte soit prête
             std::lock_guard<std::mutex> l(g_mx);
             g_ready = slot, g_pxSerial = did;
             continue;
         }
+        px.resize(size_t(kW) * kH);
+        compose(v, u, sp, (uint8_t*)px.data(), size_t(kW) * 4);
         std::lock_guard<std::mutex> l(g_mx);
         g_px.swap(px), g_pxSerial = did;
     }

@@ -26,6 +26,12 @@ Mod made by **xolde**. Story mode only.
 
 <img src="images/settings.png" alt="The ViceTV settings page on the phone" width="260">
 
+## New in 3.6
+
+- Lighter: less processor and memory used while a video plays, above all on the TVs and in 1080p
+- Fixed: with two copies of ViceTV in the game, F5 opened a second window instead of pausing. Only one copy runs now, and the installer sets the extra one aside
+- With VISE: ViceTV now tells you when the original ViceHook is missing, and the installer puts it back
+
 ## New in 3.5
 
 - Auto volume: every video, song and stream plays at about the same level (you can turn it off in the Settings)
@@ -77,6 +83,8 @@ Mod made by **xolde**. Story mode only.
 
 You need GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vicehook) 0.29.2 or newer (included in the zip) and Windows 10 or 11. Tested with VODKA 0.9.2.
 
+**You also use VISE?** Keep ViceTV and the original ViceHook in the `mods` folder: VISE's own ViceHook is missing functions ViceTV needs. Your other mods can stay in `plugins` (VISE 0.9.9 or newer).
+
 ## Controls
 
 | Action | Keyboard | Controller |
@@ -102,13 +110,13 @@ In front of a TV in the game, press **F5** to put ViceTV on it. With the Homeste
 Windows or your antivirus may show a warning: the files are not signed, and a mod attaches to the game while it runs. To check that you have the right zip, compare its fingerprint:
 
 ```powershell
-Get-FileHash "ViceTV-3.5-par-xolde.zip"
+Get-FileHash "ViceTV-3.6-par-xolde.zip"
 ```
 
 | File | SHA-256 |
 |---|---|
-| ViceTV-3.5-par-xolde.zip | `9fbe74f8647e1748d05ef6464dc271db47615ffb8fbc2371a7ae657aa41ccc86` |
-| ViceTV.asi | `eb19240bc456601009b2bbc4972ddf8efb8dbaa471030271dffbd14cb649e191` |
+| ViceTV-3.6-par-xolde.zip | `e7cd27b3790abd0cd9c6a56350cda33c3b2ec6779939f02f82bf379009e1e30c` |
+| ViceTV.asi | `7a7edb5b532cd2a032773c121ef279931f9eb9d50a2e4d3e3a6f6fb7025ac92c` |
 
 ## Good to know
 
