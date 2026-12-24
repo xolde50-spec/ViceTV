@@ -36,9 +36,10 @@ std::shared_ptr<const Bits> netBits(const std::string& url, int w, int h, int ra
 void netImagePump();  // fil des scripts, une fois par image du jeu
 int solidTexture(const std::vector<uint32_t>& px, int w, int h);
 
-struct Stream { std::string v, a, ua, title, channel, error; bool live = false; double duration = 0; ULONGLONG at = 0; long long ready = 0; };  // READY : l'heure à partir de laquelle le site laisse lire
+struct Stream { std::string v, a, ua, title, channel, error; bool live = false; double duration = 0; ULONGLONG at = 0; long long ready = 0; int height = 0; };  // READY : l'heure à partir de laquelle le site laisse lire
 // L'adresse du flux : du cache, d'une recherche déjà en cours, ou d'une nouvelle. Bloque.
 bool resolveStream(const Vid& v, int quality, Stream& s, const std::atomic<bool>* cancel);
+bool resolveReady(const Vid& v, int quality);  // l'adresse est déjà connue
 void resolveAhead(const Vid& v, int quality);  // la prépare sans attendre
 void resolvePrepare(const Vid& v, int quality);  // au chargement du jeu : le calcul de YouTube, une fois pour toutes
 void resolverWarm(int n, int quality);       // garde yt-dlp démarré, prêt à recevoir une adresse

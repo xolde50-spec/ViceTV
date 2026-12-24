@@ -21,7 +21,7 @@
 HMODULE g_mod;
 static Player* g_player;  // jamais détruit : ses fils peuvent finir après nous
 
-constexpr const char* kVersion = "3.1";
+constexpr const char* kVersion = "3.2";
 
 // ---- Réglages et fichiers
 struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; bool langSet = false, chain = true; std::string keyName = "F5"; } g_set;
@@ -430,7 +430,7 @@ static void move(int dx, int dy) {
 
 enum Tab { TabYt, TabTw, TabFav, TabSet };
 enum Page { Tabs, Type, Play, Chan, Plist };
-enum Out { OnPhone, OnTv, InCorner, OnGame, Land, Full };  // OnGame : ViceTV est une chaîne de la télé du jeu
+enum Out { OnPhone, OnTv, InCorner, OnGame, Land, Full, Radio };  // OnGame : ViceTV est une chaîne de la télé du jeu
 static Tab g_tab = TabYt;
 static Page g_page = Tabs;
 static bool g_on = false;          // l'appli a les touches
@@ -629,7 +629,8 @@ static void setOut(Out o) {
     }
     if (o == OnPhone) g_fid = 0, g_wantId = 5000;
     static bool hinted = false;
-    if ((o == InCorner || o == Land) && !hinted) hinted = true, showNotification((g_set.keyName + T(" deux fois : pause. ") + g_set.keyName + T(" gardée : quitter. À la manette, LB + RB")).c_str());
+    if (o == Radio) g_vserial = 0, viewFrame(nullptr), note(T("Range le téléphone, le son continue"), 5000);
+    if ((o == InCorner || o == Land || o == Radio) && !hinted) hinted = true, showNotification((g_set.keyName + T(" deux fois : pause. ") + g_set.keyName + T(" gardée : quitter. À la manette, LB + RB")).c_str());
     if (o != OnTv) return;
     const V3 p = playerPos();  // la télé déjà réglée la plus proche, sinon on la vise
     g_tv = -1;
@@ -665,6 +666,25 @@ static void playItem(const Vid& i, bool stay = false) {  // STAY : on regardait 
     g_player->play(i, g_set.quality, g_resumed);
     if (g_resumed > 0) note(T("Reprise à ") + clockText(g_resumed) + T(". À gauche : du début"), 6000);
     if (!stay) go(Play, 5000);
+}
+// Qualité changée pendant une vidéo : la nouvelle adresse se prépare pendant que l'ancienne continue, puis on passe dessus au même endroit.
+static void qualityTick(PS st, ULONGLONG now) {
+    if (g_outTo == Radio) return;  // rien à voir : le choix servira au retour de l'image
+    static int want = 0;
+    static bool over = false;
+    static ULONGLONG at = 0;
+    if (g_player->quality() == g_set.quality || (st != PS::Playing && want != g_set.quality)) { want = 0; return; }
+    if (want != g_set.quality) want = g_set.quality, at = now, over = false;  // on laisse finir de choisir
+    if (over || st != PS::Playing || g_player->paused() || now - at < 1000) return;
+    if (!resolveReady(g_cur, want)) {
+        if (now - at > 25000) over = true, tvLog("qualité : pas d'adresse en %dp, la vidéo reste comme elle est", want);
+        else resolveAhead(g_cur, want);
+        return;
+    }
+    tvLog("qualité : %dp -> %dp pendant la vidéo", g_player->quality(), want);
+    const double pos = g_player->live() ? 0 : g_player->position();
+    g_player->play(g_cur, want, pos);
+    note(T("Qualité") + std::string(" : ") + std::to_string(want) + "p");
 }
 static bool canRestart() { return g_resumed > 0 && g_player->position() < g_resumed + 25; }
 static void stepBack() {  // dix secondes, ou le tout début juste après une reprise
@@ -788,6 +808,7 @@ static void pill(uint32_t id, const std::string& s, uint32_t c, bool erase, std:
     txtMid(fit(s, 20, 1, erase ? 350 : 400), 74, 111, 20, c);
     if (erase) icon(IcClose, 452, 100, 22, kGrey);
 }
+static int qualityFor(const Vid& v) { return g_outTo == Radio && (v.kind == 1 || v.kind == 3) ? 0 : g_set.quality; }  // 0 : le son seul de Twitch
 static void playFrom(const std::vector<Vid>& list, size_t i, bool stay = false) {  // la suite de la liste reste sous la main
     g_queue.assign(list.begin() + std::min(i + 1, list.size()), list.end());
     playItem(Vid(list[i]), stay);
@@ -799,7 +820,7 @@ static void openFrom(const std::vector<Vid>& list, size_t i) {  // une chaîne h
     playFrom(list, i);
 }
 static void ahead(const std::vector<Vid>& v, uint32_t k) {  // celle qu'on regarde se prépare déjà : elle s'ouvrira sans attendre
-    if (k < v.size() && GetTickCount64() - g_fidAt > 350 && v[k].kind != 5 && (v[k].kind != 1 || v[k].live)) resolveAhead(v[k], g_set.quality);
+    if (k < v.size() && GetTickCount64() - g_fidAt > 350 && v[k].kind != 5 && (v[k].kind != 1 || v[k].live)) resolveAhead(v[k], qualityFor(v[k]));
 }
 static void subsOnly(const Vid& v, float x, float y);
 static void progress(const Vid& v, float x, float y, float w) {  // le trait rose : où on s'était arrêté
@@ -1274,7 +1295,7 @@ static void bottomBar() {
         txtMid(fit(t.empty() ? g_cur.title : t, 17, 1, 366 - x), x, y + 22, 17, kText);
         const PS st = g_player->state();
         rbox(x, y + 36, 19, 19, kAccent, 9.5f), txtMid("Y", x + 9.5f, y + 45.5f, 12.5f, kWhite, 1, 2);
-        txtMid(fit(std::string(T("Revenir")) + "  ·  " + std::string(st == PS::Resolving || st == PS::Buffering ? T("Chargement…") : st == PS::Error ? T("Erreur") : g_player->paused() ? T("En pause") : g_outTo == OnTv || g_outTo == OnGame ? T("Sur la télé") : g_outTo == InCorner ? T("Dans le coin") : g_player->live() ? T("En direct") : clockText(g_player->position())), 14.5f, 0, 340 - x), x + 25, y + 45, 14.5f, kGrey, 0, 0);
+        txtMid(fit(std::string(T("Revenir")) + "  ·  " + std::string(st == PS::Resolving || st == PS::Buffering ? T("Chargement…") : st == PS::Error ? T("Erreur") : g_player->paused() ? T("En pause") : g_outTo == OnTv || g_outTo == OnGame ? T("Sur la télé") : g_outTo == InCorner ? T("Dans le coin") : g_outTo == Radio ? T("À la radio") : g_player->live() ? T("En direct") : clockText(g_player->position())), 14.5f, 0, 340 - x), x + 25, y + 45, 14.5f, kGrey, 0, 0);
         const bool p = wd(1301, 378, y, 58, 64, false, [] { g_player->setPaused(!g_player->paused()); });
         if (p) ring(381, y + 6, 52, 52, kAccent, 26, 2.5f);
         icon(g_player->paused() ? IcPlay : IcPause, 392, y + 10, 30, kWhite);
@@ -1401,10 +1422,10 @@ static void drawPlay() {
         rbox(0, 28, 512, 288, st == PS::Error ? 0x000000C8 : 0x00000090);
         if (wait) spinner(256, 160, 30), txtMid(openText(st), 256, 222, 18, kText, 1);
         else {
-            icon(st == PS::Error ? IcClose : st == PS::Ended ? IcReplay : g_outTo == OnTv || g_outTo == OnGame ? IcTv : IcPip, 232, 120, 48, kWhite);
+            icon(st == PS::Error ? IcClose : st == PS::Ended ? IcReplay : g_outTo == OnTv || g_outTo == OnGame ? IcTv : g_outTo == Radio ? IcRadio : IcPip, 232, 120, 48, kWhite);
             float ey = 198;
             if (st == PS::Error) for (auto& s : wrap(g_player->error(), 19, 1, 440, 3)) txtMid(s, 256, ey, 19, kText, 1), ey += 26;
-            else txtMid(st == PS::Ended ? endText() : std::string(g_outTo == OnTv || g_outTo == OnGame ? T("Lecture sur la télé") : g_outTo == Full ? T("Lecture en plein écran") : g_outTo == Land ? T("Lecture en paysage") : T("Lecture dans le coin de l'écran")), 256, 198, 19, kText, 1);
+            else txtMid(st == PS::Ended ? endText() : std::string(g_outTo == OnTv || g_outTo == OnGame ? T("Lecture sur la télé") : g_outTo == Full ? T("Lecture en plein écran") : g_outTo == Radio ? T("Mode radio : juste le son") : g_outTo == Land ? T("Lecture en paysage") : T("Lecture dans le coin de l'écran")), 256, 198, 19, kText, 1);
         }
     }
     scrubText(256, 172, 54);
@@ -1454,16 +1475,18 @@ static void drawPlay() {
     }
     // où regarder
     y = 642;
-    auto wideButton = [&](uint32_t id, int ic, const char* s, float x, float w, std::function<void()> act) {
+    auto wideButton = [&](uint32_t id, int ic, const char* s, float x, float w, std::function<void()> act, bool on = false) {
         const bool f = wd(id, x, y, w, 54, false, act);
-        rbox(x, y, w, 54, f ? 0x2B313DFF : kCard, 16);
-        if (f) ring(x, y, w, 54, kAccent, 16, 2.5f);
+        if (on) fade(x, y, w, 54, kAccent, kAccent2, true, 16);
+        else rbox(x, y, w, 54, f ? 0x2B313DFF : kCard, 16);
+        if (f) ring(x, y, w, 54, on ? kWhite : kAccent, 16, 2.5f);
         const float tw = measure(s, 17.5f, 1);
-        icon(ic, x + (w - tw - 34) / 2, y + 15, 24, kGrey);
+        icon(ic, x + (w - tw - 34) / 2, y + 15, 24, on ? kWhite : kGrey);
         txtMid(s, x + (w - tw - 34) / 2 + 34, y + 27, 17.5f, kText);
     };
     if (g_remote) {
-        wideButton(5024, IcPhone, T("Regarder sur le téléphone"), 20, 472, [] { leaveTv(true); });
+        wideButton(5024, IcPhone, T("Regarder sur le téléphone"), 20, 308, [] { leaveTv(true); });
+        wideButton(5025, IcRadio, T("Radio"), 338, 154, [] { leaveTv(true), setOut(Radio); });
         y = 720;
     } else {
     rbox(20, 642, 472, 64, kCard, 18);
@@ -1480,8 +1503,10 @@ static void drawPlay() {
     }
         y = 720;
     if (g_outTo == OnTv) wideButton(5020, IcFull, T("Voir de face"), 20, 231, focusTv), wideButton(5021, IcMove, T("Replacer"), 261, 231, startPlace), y += 66;
-    wideButton(5022, IcCount, T("Paysage"), 20, 231, [] { setOut(Land); });
-    wideButton(5023, IcFull, T("Plein écran"), 261, 231, [] { setOut(Full); });
+    wideButton(5022, IcCount, T("Paysage"), 20, 150, [] { setOut(Land); });
+    wideButton(5023, IcFull, T("Plein écran"), 180, 162, [] { setOut(Full); });
+    const bool radio = g_outTo == Radio;
+    wideButton(5025, IcRadio, T("Radio"), 352, 140, [radio] { setOut(radio ? OnPhone : Radio); }, radio);
     y += 66;
     }
     const bool vf = wd(5030, 20, y, 306, 54, false, [] {}, [](int d) { g_set.volume = std::clamp(g_set.volume + d * 5, 0, 100), saveSettings(); return true; });
@@ -1498,7 +1523,7 @@ static void drawPlay() {
         txtMid(T("À suivre"), 24, 876, 16, kGrey, 0, 2);
         g_viewTop = 0, g_viewBottom = 1024;
         small(5050, next, 894, [] { if (!g_queue.empty()) playFrom(std::vector<Vid>(g_queue), 0); });
-        if (g_fid == 5050 && GetTickCount64() - g_fidAt > 450) resolveAhead(next, g_set.quality);
+        if (g_fid == 5050 && GetTickCount64() - g_fidAt > 450) resolveAhead(next, qualityFor(next));
     }
 }
 // ---- Le format télé : 1280 x 720, vu depuis le canapé
@@ -2459,7 +2484,7 @@ static void chainTick(PS st, ULONGLONG now) {
         looked = now;  // elle se prépare pendant les dernières secondes : pas d'attente entre les deux
         std::vector<Vid> q;
         size_t at;
-        if (peekNext(q, at)) resolveAhead(q[at], g_set.quality);
+        if (peekNext(q, at)) resolveAhead(q[at], qualityFor(q[at]));
     }
     if (st == PS::Ended && was != PS::Ended) {
         keepPlace(true);
@@ -2476,9 +2501,46 @@ static void chainTick(PS st, ULONGLONG now) {
     std::vector<Vid> q;
     size_t at;
     if (!peekNext(q, at)) { if (now > g_nextAt) g_nextAt = 0, g_dirty = true; return; }
-    if (now < g_nextAt) return resolveAhead(q[at], g_set.quality);
+    if (now < g_nextAt) return resolveAhead(q[at], qualityFor(q[at]));
     tvLog("enchaînement : %s", q[at].id.c_str());
     playFrom(q, at, g_page != Play);
+}
+// La radio : le titre s'affiche quand il change, et celle de la voiture se tait.
+static void radioTick(PS st, ULONGLONG now) {
+    static std::string told;
+    static Vehicle car;
+    static uint32_t was = 0;   // la station que la voiture jouait avant nous
+    static bool hushed = false;
+    static ULONGLONG until = 0, at = 0;
+    static int tries = 0;
+    constexpr uint32_t kOff = 0x077E9145;  // joaat("OFF")
+    auto station = [] { return vh::invoke<uint32_t>(0x0329D4DB2FC4C2D5ull); };
+    auto tune = [](Vehicle v, uint32_t s) { return vh::invoke<BOOL>(0xBB4785FF35F169D8ull, v, s, TRUE, FALSE); };
+    const bool on = g_outTo == Radio && st != PS::Idle;
+    if (on && st == PS::Playing && told != g_cur.id) {
+        told = g_cur.id;
+        const std::string t = g_player->title();
+        if (!g_on) showNotification((T("ViceTV, radio : ") + (t.empty() || g_cur.kind == 1 ? (g_cur.kind == 1 && !g_cur.channel.empty() ? g_cur.channel : g_cur.title) : t)).c_str());
+    }
+    if (!on) told.clear();
+    if ((!on && !car.valid()) || now - at < 250) return;
+    at = now;
+    const Ped me = PLAYER::PLAYER_PED_ID();
+    const Vehicle v = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : Vehicle{};
+    if (!on) {  // fini : la voiture retrouve sa station, si c'est bien nous qui l'avions coupée
+        if (v == car && hushed && station() == kOff) tune(car, was), tvLog("radio de la voiture : rendue");
+        car = Vehicle{}, hushed = false;
+        return;
+    }
+    if (!(v == car)) car = v, was = 0, hushed = false, until = now + 8000, tries = 0;
+    // seulement à l'entrée : une station choisie ensuite par le joueur reste
+    if (!car.valid() || st != PS::Playing || now > until || tries > 5) return;
+    const uint32_t s = station();
+    if (was && s == kOff) hushed = true;
+    if (!s || s == kOff) return;
+    was = s, tries++;
+    const BOOL ok = tune(car, kOff);
+    tvLog("radio de la voiture : station %08X coupée -> %d", s, ok);
 }
 static void tick() {
     static ULONGLONG draw = 0, phoneSince = 0, phoneSeen = 0;
@@ -2516,7 +2578,8 @@ static void tick() {
     }
     hush();
     phoneTick();
-    heldTick(g_player->state(), now), chainTick(g_player->state(), now), tellVersion();
+    heldTick(g_player->state(), now), chainTick(g_player->state(), now), qualityTick(g_player->state(), now), tellVersion();
+    g_player->soundOnly(g_outTo == Radio), radioTick(g_player->state(), now);
     gameTv();
     const bool wasUp = g_phoneUp;
     g_phoneUp = phoneScreenOpen();
@@ -2563,8 +2626,11 @@ static void tick() {
     static bool wideShown = false;
     if (g_on && wide() && g_page != Play) g_outTo = OnPhone, g_dirty = true;  // une autre page : on revient au téléphone
     static ULONGLONG overAt = 0;
-    if (!wide() || g_on || (st != PS::Ended && st != PS::Error)) overAt = now;
-    else if (now - overAt > 6000) stopAll();  // finie, et le joueur est passé à autre chose
+    if (!(wide() || g_outTo == Radio) || g_on || (st != PS::Ended && st != PS::Error)) overAt = now;
+    else if (now - overAt > 6000) {
+        if (g_outTo == Radio && st == PS::Error) showNotification((T("ViceTV, radio : ") + g_player->error()).c_str());
+        stopAll();
+    }  // finie, et le joueur est passé à autre chose
     const bool big = wide() && !g_tvOn && !g_place;
     if (big) wideTick(f, now);
     // l'appli : sur le téléphone s'il est sorti, sinon dans un panneau
@@ -2683,6 +2749,9 @@ static void scriptMain() {
         Vid v;
         for (auto& w : g_watched) if (w.v.kind == 0) { v = w.v; break; }
         resolvePrepare(v, g_set.quality);
+        auto ahead = [](FrameP* o, int n) { return g_player->ahead(o, n); };
+        auto shown = [] { return g_player->shown(); };
+        ecranSource(ahead, shown), viewSource(ahead, shown);
     }
     checkVersion();
     tvLog("ViceTV %s (%s), créé par xolde, prêt : %s ouvre l'appli, %dp, %d favoris, %d télés", kVersion, g_lang ? "anglais" : "français", g_set.keyName.c_str(), g_set.quality, (int)g_fav.size(), (int)g_tvs.size());

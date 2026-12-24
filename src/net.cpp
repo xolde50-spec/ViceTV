@@ -585,6 +585,7 @@ static bool readTool(const std::string& out, int code, Stream& s) {
         else if (l.rfind("C|", 0) == 0) s.channel = l.substr(2) == "NA" ? "" : clean(l.substr(2));
         else if (l.rfind("L|", 0) == 0) s.live = l == "L|True";
         else if (l.rfind("D|", 0) == 0) s.duration = atof(l.c_str() + 2);
+        else if (l.rfind("Q|", 0) == 0) { s.height = atoi(l.c_str() + 2); tvLog("YouTube donne du %s (hauteur, images par seconde)", l.c_str() + 2); }
         else if (l.rfind("W|", 0) == 0) {  // une pub ouvre la vidéo : YouTube refuse la lecture tant qu'elle ne serait pas passée
             for (const char* p = l.c_str() + 2; *p;) {
                 if (*p < '0' || *p > '9') { p++; continue; }
@@ -625,12 +626,13 @@ static std::wstring jsArgs() {
 }
 static std::wstring toolCmd(int q) {
     const std::wstring h = std::to_wstring(q);
-    // H.264 d'abord : toutes les cartes le décodent sans effort
-    const std::wstring f = L"bv*[height<=" + h + L"][vcodec^=avc1][fps<=30]+ba[ext=m4a]/b[height<=" + h + L"]/bv*[height<=" + h + L"][vcodec^=vp9]+ba/bv*[height<=" + h + L"]+ba/bv*+ba/b";
+    // H.264 d'abord : toutes les cartes le décodent sans effort. Pas de limite d'images par seconde : au-dessus de 480p, une
+    // vidéo à 60 images n'existe qu'à 60, et on se retrouvait en 480p quel que soit le réglage.
+    const std::wstring f = L"bv*[height<=" + h + L"][vcodec^=avc1]+ba[ext=m4a]/b[height<=" + h + L"]/bv*[height<=" + h + L"][vcodec^=vp9]+ba/bv*[height<=" + h + L"]+ba/bv*+ba/b";
     return quoteArg(ytdlpPath()) + L" --ignore-config" + jsArgs() + L" --no-playlist --no-warnings --no-quiet --no-progress --encoding utf-8 --socket-timeout 10 --extractor-retries 1 --cache-dir " +
            quoteArg(g_paths.dir + L"\\cache\\yt") + L" --extractor-args " + quoteArg(L"youtube:skip=translated_subs") + L" -f " + quoteArg(f) +
            L" --print " + quoteArg(L"T|%(title)s") + L" --print " + quoteArg(L"C|%(uploader)s") + L" --print " + quoteArg(L"L|%(is_live)s") + L" --print " + quoteArg(L"D|%(duration)s") +
-           L" --print " + quoteArg(L"W|%(available_at)s %(requested_formats.:.available_at)s") + L" --print " + quoteArg(L"A|%(http_headers.User-Agent)s") + L" --print " + quoteArg(L"U|\n%(urls)s") + L" -a -";
+           L" --print " + quoteArg(L"Q|%(height)s %(fps)s") + L" --print " + quoteArg(L"W|%(available_at)s %(requested_formats.:.available_at)s") + L" --print " + quoteArg(L"A|%(http_headers.User-Agent)s") + L" --print " + quoteArg(L"U|\n%(urls)s") + L" -a -";
 }
 static void closeTool(Tool& t, bool kill) {
     if (t.proc && kill) killTree(t.proc);
@@ -773,10 +775,13 @@ static bool byTools(const std::string& url, int q, Stream& s, const std::functio
 
 // ---- Twitch : comme le lecteur du site, un jeton puis la liste des qualités
 #define SITE "params:{platform:\\\"web\\\",playerBackend:\\\"mediaplayer\\\",playerType:\\\"site\\\"}"
-static std::string bestLine(const std::string& m, int q) {
+static std::string bestLine(const std::string& m, int q, int* got = nullptr) {
     int best = -1, low = 100000, h = 0;
     std::string bestUrl, lowUrl;
+    bool only = false;
     for (const std::string& l : linesOf(m)) {
+        if (!q && l.rfind("#EXT-X-STREAM-INF", 0) == 0 && l.find("VIDEO=\"audio_only\"") != std::string::npos) { only = true; continue; }  // la radio
+        if (only && l[0] != '#') { if (got) *got = 0; return l; }
         if (l.rfind("#EXT-X-STREAM-INF", 0) == 0) {
             size_t p = l.find("RESOLUTION="), x = p == std::string::npos ? p : l.find('x', p);
             h = x == std::string::npos ? 0 : atoi(l.c_str() + x + 1);
@@ -786,6 +791,7 @@ static std::string bestLine(const std::string& m, int q) {
             h = 0;
         }
     }
+    if (got) *got = best > 0 ? best : low;
     return best > 0 ? bestUrl : lowUrl;
 }
 static std::string refusal(const std::string& m, const char* subs) {  // Twitch dit non : on le dit, sans insister
@@ -802,10 +808,10 @@ static bool byTwitch(const std::string& login, int q, Stream& s) {
     const std::string tok = d["streamPlaybackAccessToken"]["value"].str(), sig = d["streamPlaybackAccessToken"]["signature"].str();
     std::string m;
     if (tok.empty()) return false;
-    if (http("https://usher.ttvnw.net/api/channel/hls/" + login + ".m3u8?allow_source=true&fast_bread=true&p=" + std::to_string(GetTickCount64() % 9999999) +
+    if (http("https://usher.ttvnw.net/api/channel/hls/" + login + ".m3u8?allow_source=true" + (q ? "" : "&allow_audio_only=true") + "&fast_bread=true&p=" + std::to_string(GetTickCount64() % 9999999) +
              "&player_backend=mediaplayer&playlist_include_framerate=true&supported_codecs=h264&sig=" + sig + "&token=" + urlEnc(tok), "", {}, m) != 200)
         return s.error = refusal(m, T("Ce direct est réservé aux abonnés")), false;
-    s.v = bestLine(m, q);
+    s.v = bestLine(m, q, &s.height);
     if (s.v.empty()) return false;
     s.live = true, s.title = clean(d["user"]["stream"]["title"].str()), s.channel = d["user"]["displayName"].str(), s.at = GetTickCount64();
     return true;
@@ -815,13 +821,13 @@ static bool byVod(const std::string& id, int q, Stream& s) {
     if (!d) return s.error = T("Twitch ne répond pas"), false;
     if (d["video"].t != J::Obj) return s.error = T("Cette rediffusion n'existe plus"), false;
     std::string m;
-    if (http("https://usher.ttvnw.net/vod/" + id + ".m3u8?allow_source=true&player_backend=mediaplayer&playlist_include_framerate=true&supported_codecs=h264&sig=" +
+    if (http("https://usher.ttvnw.net/vod/" + id + ".m3u8?allow_source=true" + (q ? "" : "&allow_audio_only=true") + "&player_backend=mediaplayer&playlist_include_framerate=true&supported_codecs=h264&sig=" +
              d["videoPlaybackAccessToken"]["signature"].str() + "&token=" + urlEnc(d["videoPlaybackAccessToken"]["value"].str()), "", {}, m) != 200) {
         s.error = refusal(m, T("Rediffusion réservée aux abonnés"));
         if (s.error.empty()) s.error = T("Twitch ne répond pas");
         return false;
     }
-    s.v = bestLine(m, q);
+    s.v = bestLine(m, q, &s.height);
     if (s.v.empty()) return s.error = T("Impossible d'ouvrir cette rediffusion"), false;
     s.title = clean(d["video"]["title"].str()), s.channel = d["video"]["owner"]["displayName"].str(), s.duration = d["video"]["lengthSeconds"].n, s.at = GetTickCount64();
     return true;
@@ -866,7 +872,7 @@ static Vid seen(Vid v) {  // un lien vers une rediffusion ou un clip : pas besoi
 struct Known { Stream s; long long until = 0, used = 0; bool keep = false; };
 static std::mutex g_rm;
 static std::map<std::string, Known> g_known;
-static std::string keyOf(const Vid& v, int q) { return std::to_string(v.kind) + "/" + v.id + "/" + std::to_string(q); }
+static std::string keyOf(const Vid& v, int q) { return std::to_string(v.kind) + "/" + v.id + "/" + std::to_string(q) + (v.kind == 0 ? "p" : ""); }  // « p » : les adresses d'avant la 3.2 pouvaient être en 480p
 static long long expiry(const std::string& u) {
     for (const char* k : {"expire=", "/expire/"}) {
         const size_t p = u.find(k);
@@ -988,7 +994,7 @@ static void work(WantP w, Vid v, int q) {
     } else if (v.kind == 3) ok = byVod(v.id, q, r);
     else if (v.kind == 4) ok = byClip(v.id, q, r);
     else if (!cancelled(true)) ok = byTools(v.kind == 0 ? "https://www.youtube.com/watch?v=" + v.id : v.id, q, r, cancelled, urgent);
-    if (ok && (v.kind == 1 || v.kind >= 3)) tvLog("twitch : adresse en %llu ms", GetTickCount64() - t0);
+    if (ok && (v.kind == 1 || v.kind >= 3)) tvLog("twitch : adresse en %llu ms, %dp demandé, %dp reçu", GetTickCount64() - t0, q, r.height);
     std::lock_guard<std::mutex> l(g_rm);
     w->s = r, w->ok = ok, w->busy = false;
     if (w->ahead) g_ahead--;
@@ -1036,6 +1042,12 @@ bool resolveStream(const Vid& v0, int q, Stream& s, const std::atomic<bool>* can
     s = w->s;
     if (shared) tvLog("adresse préparée d'avance, %llu ms d'attente", GetTickCount64() - t0);
     return w->ok;
+}
+bool resolveReady(const Vid& v0, int q) {
+    const Vid v = seen(v0);
+    std::lock_guard<std::mutex> l(g_rm);
+    const Known* k = known(v, q);
+    return k && (!k->s.ready || time(nullptr) > k->s.ready);
 }
 void resolveAhead(const Vid& v0, int q) {
     const Vid v = seen(v0);

@@ -71,7 +71,7 @@ float4 PS(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
   return float4(lerp(c, l, t), lerp(1.0f, s.a, k.w));
 }
 )";
-constexpr int kRing = 5;
+constexpr int kRing = 6;
 struct Layer {  // une image envoyée à la carte : la vidéo, ou l'appli par-dessus
     int w = 0, h = 0, at = 0;
     bool filled = false;
@@ -90,6 +90,40 @@ struct Gpu {
     Layer lay[2];
     bool dead = false;
 } g;
+// La vidéo est recopiée d'avance par un fil à part : 8 Mo par image en 1080p, que le dessin du jeu n'a plus à attendre.
+static std::function<int(FrameP*, int)> g_ahead;
+static std::function<uint64_t()> g_shown;
+static std::mutex g_fillMx;            // tenu pendant une recopie, et pour changer les textures
+static uint64_t g_slotOf[kRing] = {};  // l'image que contient chaque case (sous g_mx)
+static void fillThread() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    int slot = 0;
+    for (;;) {
+        bool on;
+        {
+            std::lock_guard<std::mutex> l(g_mx);
+            on = g_view.mode && g_view.video && GetTickCount64() - g_viewAt < 250;
+        }
+        if (!on) { Sleep(20); continue; }
+        FrameP f[3], todo;
+        const int n = g_ahead(f, 3);
+        std::unique_lock<std::mutex> fill(g_fillMx);
+        const Layer& y = g.lay[0];
+        {
+            std::lock_guard<std::mutex> l(g_mx);
+            for (int i = 0; i < n && !todo; i++) if (y.map[0] && f[i]->w == y.w && f[i]->h == y.h && std::find(g_slotOf, g_slotOf + kRing, f[i]->serial) == g_slotOf + kRing) todo = f[i];
+            if (todo) slot = (slot + 1) % kRing, g_slotOf[slot] = 0;
+        }
+        if (!todo) { fill.unlock(); Sleep(4); continue; }
+        for (int i = 0; i < y.h; i++) memcpy(y.map[slot] + size_t(i) * y.fp.Footprint.RowPitch, &todo->px[size_t(i) * y.w], size_t(y.w) * 4);
+        std::lock_guard<std::mutex> l(g_mx);
+        g_slotOf[slot] = todo->serial;
+    }
+}
+void viewSource(std::function<int(FrameP*, int)> ahead, std::function<uint64_t()> shown) {
+    g_ahead = std::move(ahead), g_shown = std::move(shown);
+    std::thread(fillThread).detach();
+}
 struct Old { ID3D12Resource* r; ULONGLONG at; };
 static std::vector<Old> g_old;  // la carte peut encore lire une texture pendant quelques images
 
@@ -191,10 +225,29 @@ static bool textures(int which, int w, int h) {
 }
 static bool feedLayer(ID3D12GraphicsCommandList* cl, int which, const FrameP& f) {
     Layer& y = g.lay[which];
-    if ((y.w != f->w || y.h != f->h || !y.tex[0]) && !textures(which, f->w, f->h)) return false;
-    if (y.serial != f->serial) {
-        y.at = (y.at + 1) % kRing;
-        for (int i = 0; i < f->h; i++) memcpy(y.map[y.at] + size_t(i) * y.fp.Footprint.RowPitch, &f->px[size_t(i) * f->w], size_t(f->w) * 4);
+    if (y.w != f->w || y.h != f->h || !y.tex[0]) {
+        std::lock_guard<std::mutex> fill(g_fillMx);
+        if (!textures(which, f->w, f->h)) return false;
+        std::lock_guard<std::mutex> l(g_mx);
+        if (!which) std::fill(g_slotOf, g_slotOf + kRing, 0);
+    }
+    uint64_t serial = f->serial;
+    int at = -1;
+    if (!which && g_ahead) {
+        const uint64_t now = g_shown();
+        std::lock_guard<std::mutex> l(g_mx);
+        for (int i = 0; i < kRing; i++) if (g_slotOf[i] && g_slotOf[i] <= now && (at < 0 || g_slotOf[i] > g_slotOf[at])) at = i;
+        if (at < 0) return y.filled;  // la toute première se prépare
+        serial = g_slotOf[at];
+        static uint64_t missed = 0;
+        if (serial < now && missed != now) missed = now, g_lateFrames++;
+    }
+    if (y.serial != serial) {
+        if (at >= 0) y.at = at;
+        else {
+            y.at = (y.at + 1) % kRing;
+            for (int i = 0; i < f->h; i++) memcpy(y.map[y.at] + size_t(i) * y.fp.Footprint.RowPitch, &f->px[size_t(i) * f->w], size_t(f->w) * 4);
+        }
         D3D12_RESOURCE_BARRIER b{};
         b.Transition = {y.tex[y.at], 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
         cl->ResourceBarrier(1, &b);
@@ -203,7 +256,7 @@ static bool feedLayer(ID3D12GraphicsCommandList* cl, int which, const FrameP& f)
         cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
         cl->ResourceBarrier(1, &b);
-        y.serial = f->serial, y.filled = true;
+        y.serial = serial, y.filled = true;
     }
     return y.filled;
 }

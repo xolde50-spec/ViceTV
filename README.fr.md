@@ -17,6 +17,7 @@ Mod créé par **xolde**. Mode histoire uniquement.
 - **Twitch** : directs, recherche de chaînes, rediffusions et clips, même quand la chaîne est hors ligne.
 - **Les télés du jeu** : l'image s'affiche dans l'écran même de la télé.
 - **5 façons de regarder** : téléphone, paysage, plein écran, télé, ou coin de l'écran.
+- **Mode radio** : juste le son, téléphone rangé, pour conduire avec.
 - **Reprise, historique et playlists** : une longue vidéo reprend où tu en étais, les vidéos s'enchaînent, et les playlists YouTube s'ouvrent dans l'appli.
 - Favoris, volume, et qualité de 360p à 1080p.
 - Le téléphone sert de **télécommande** : la télé ne montre que la vidéo, et tu passes de l'une à l'autre sans la recommencer.
@@ -24,6 +25,13 @@ Mod créé par **xolde**. Mode histoire uniquement.
 - **Léger** : 32 Mo à télécharger, et rien ne tourne en arrière-plan quand tu ne t'en sers pas.
 
 <img src="images/reglages.png" alt="La page Réglages de ViceTV sur le téléphone" width="260">
+
+## Les nouveautés de la 3.2
+
+- Mode radio : garde juste le son, range le téléphone et roule
+- Le réglage de qualité s'applique à la vidéo en cours, sans la recommencer
+- Les vidéos YouTube à 60 images par seconde ne sont plus bloquées en 480p
+- Lecture plus fluide quand le jeu occupe beaucoup le processeur
 
 ## Les nouveautés de la 3.1
 
@@ -75,13 +83,13 @@ Devant une télé du jeu, appuie sur **F5** pour y mettre ViceTV. Avec le mod Ho
 Windows ou ton antivirus peuvent afficher un avertissement : les fichiers ne sont pas signés, et un mod s'ajoute au jeu pendant qu'il tourne. Pour vérifier que ton zip est le bon, compare son empreinte :
 
 ```powershell
-Get-FileHash "ViceTV-3.1-par-xolde.zip"
+Get-FileHash "ViceTV-3.2-par-xolde.zip"
 ```
 
 | Fichier | SHA-256 |
 |---|---|
-| ViceTV-3.1-par-xolde.zip | `e29c6f6cb42352c4c195b66ec4354bf9a8d487a8edcfe93ebe724200b014803a` |
-| ViceTV.asi | `3b0ae3f6eaa0a8cd2d0519725a0bc677bf8614acf8ca18bc8319aea72fe9ce64` |
+| ViceTV-3.2-par-xolde.zip | `9f1a76871dc035f98573e903baa19b48816b8b3b5b18cd34fa1370477605619f` |
+| ViceTV.asi | `46e4acab2d68e7c751b7038aa3ccc350283ae85ea41d7f8b7ff46aa10b10bacd` |
 
 ## Bon à savoir
 

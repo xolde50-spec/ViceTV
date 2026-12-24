@@ -33,6 +33,7 @@ std::wstring quoteArg(const std::wstring& a);
 
 struct Frame { int w, h; std::vector<uint32_t> px; double t; uint64_t serial; };
 typedef std::shared_ptr<Frame> FrameP;
+extern std::atomic<int> g_lateFrames;  // images montrées par le lecteur, mais pas encore prêtes au moment du dessin
 
 enum class PS { Idle, Resolving, Buffering, Playing, Ended, Error };
 
@@ -46,9 +47,12 @@ public:
     void seek(double t);
     void setPaused(bool p);
     bool paused() const { return m_paused; }
+    void soundOnly(bool on);  // la radio : le son seul, rien à décoder ni à dessiner. À dire à chaque tour, ça ne coûte rien
+    bool radio() const { return m_sound; }
     void setVolume(float v) { m_volume = v; }
     PS state() const { return m_state; }
     bool live() const { return m_live; }
+    int quality() const { return m_quality; }
     double duration() const { return m_duration; }
     double position() const { return m_base + m_clock; }
     std::string title() { std::lock_guard<std::mutex> l(m_mx); return m_title; }
@@ -56,6 +60,8 @@ public:
     std::string error() { std::lock_guard<std::mutex> l(m_mx); return m_error; }
     FrameP frame();  // l'image du moment (la même tant qu'elle ne change pas)
     int waitLeft() const { const ULONGLONG t = m_readyAt, n = GetTickCount64(); return t > n ? int((t - n + 999) / 1000) : 0; }  // secondes à patienter, demandées par le site
+    uint64_t shown() const { return m_shown; }  // numéro de l'image du moment
+    int ahead(FrameP* out, int n);              // l'image du moment puis les suivantes, pour les préparer d'avance
     int dropped() const { return m_dropped; }
 private:
     struct Run;
@@ -71,14 +77,14 @@ private:
     std::shared_ptr<Run> m_run;
     std::shared_ptr<Vid> m_vid;
     std::string m_title, m_channel, m_error, m_v, m_a, m_ua;
-    FrameP m_now;
+    FrameP m_now, m_next[2];
     int m_quality = 480;
     ULONGLONG m_seekAt = 0;
     std::atomic<ULONGLONG> m_clickAt{0}, m_readyAt{0};
     std::atomic<PS> m_state{PS::Idle};
-    std::atomic<bool> m_live{false}, m_paused{false};
+    std::atomic<bool> m_live{false}, m_paused{false}, m_sound{false}, m_soundNow{false};
     std::atomic<double> m_duration{0}, m_base{0}, m_clock{0};
     std::atomic<float> m_volume{0.8f};
     std::atomic<int> m_dropped{0};
-    std::atomic<uint64_t> m_serial{0};
+    std::atomic<uint64_t> m_serial{0}, m_shown{0};
 };

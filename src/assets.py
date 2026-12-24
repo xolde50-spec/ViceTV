@@ -87,6 +87,11 @@ def _(x):
     for a,b in((7,17),(17,7)):
         x.move_to(3,a); x.line_to(6.5,a); x.curve_to(11,a,12,b,16.5,b); x.line_to(19.5,b); x.stroke()
     for y in(7,17): poly(x,[(18,y-3),(22,y),(18,y+3)]); x.fill()
+@ic('Radio')
+def _(x):
+    rr(x,3.2,9.2,17.6,11,2.6); x.stroke(); x.move_to(6.5,8.6); x.line_to(17,3); x.stroke()
+    x.new_path(); x.arc(8.4,14.7,2.4,0,7); x.stroke()
+    for y in(13,16.4): x.move_to(14.4,y); x.line_to(17.8,y); x.stroke()
 # l'icône du téléphone : un rond, une télé et un triangle de lecture, 128 x 128 RGBA
 N=128; Q=4
 s=c.ImageSurface(c.FORMAT_ARGB32,N*Q,N*Q); x=c.Context(s); x.scale(N*Q/100,N*Q/100)

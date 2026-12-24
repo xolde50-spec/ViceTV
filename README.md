@@ -18,12 +18,20 @@ Mod made by **xolde**. Story mode only.
 - **The TVs in the game**: the picture shows in the TV screen itself.
 - **5 ways to watch**: phone, landscape, full screen, TV, or a corner of the screen.
 - The phone works as a **remote**: the TV only shows the video, and you can move it from one to the other without restarting it.
+- **Radio mode**: sound only, phone put away, to drive with it.
 - **Resume, history and playlists**: long videos resume where you left them, videos play one after the other, and YouTube playlists open in the app.
 - Favourites, volume, and quality from 360p to 1080p.
 - Keyboard or controller, **in English or French**.
 - **Light**: a 32 MB download, and nothing runs in the background when you are not using it.
 
 <img src="images/settings.png" alt="The ViceTV settings page on the phone" width="260">
+
+## New in 3.2
+
+- Radio mode: keep only the sound, put the phone away and drive
+- The quality setting now applies to the video that is playing, without starting it over
+- YouTube videos at 60 frames per second are no longer stuck at 480p
+- Smoother playback when the game keeps your processor busy
 
 ## New in 3.1
 
@@ -75,13 +83,13 @@ In front of a TV in the game, press **F5** to put ViceTV on it. With the Homeste
 Windows or your antivirus may show a warning: the files are not signed, and a mod attaches to the game while it runs. To check that you have the right zip, compare its fingerprint:
 
 ```powershell
-Get-FileHash "ViceTV-3.1-par-xolde.zip"
+Get-FileHash "ViceTV-3.2-par-xolde.zip"
 ```
 
 | File | SHA-256 |
 |---|---|
-| ViceTV-3.1-par-xolde.zip | `e29c6f6cb42352c4c195b66ec4354bf9a8d487a8edcfe93ebe724200b014803a` |
-| ViceTV.asi | `3b0ae3f6eaa0a8cd2d0519725a0bc677bf8614acf8ca18bc8319aea72fe9ce64` |
+| ViceTV-3.2-par-xolde.zip | `9f1a76871dc035f98573e903baa19b48816b8b3b5b18cd34fa1370477605619f` |
+| ViceTV.asi | `46e4acab2d68e7c751b7038aa3ccc350283ae85ea41d7f8b7ff46aa10b10bacd` |
 
 ## Good to know
 

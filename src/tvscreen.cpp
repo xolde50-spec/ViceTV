@@ -110,11 +110,21 @@ bool listen(ID3D12Device* d, ID3D12GraphicsCommandList* l) {
 std::mutex g_mx;
 std::condition_variable g_cv;
 FrameP g_video, g_ui;
+// Vidéo seule à l'écran : les images sont composées d'avance, et la bonne part au moment exact où le lecteur la montre.
+// Sinon chacune attendait le tour des scripts, puis son calcul : selon la charge, elle arrivait une ou deux images trop tard.
+std::function<int(FrameP*, int)> g_ahead;
+std::function<uint64_t()> g_shown;
+std::atomic<bool> g_direct{false};
 uint64_t g_wantSerial = 0;
 int g_splash = 0;                   // 1 et 2 : l'image de contrôle, claire à gauche puis à droite
 std::atomic<float> g_gamma{1};
 std::vector<uint32_t> g_px;         // RGBA, prête à copier
 uint64_t g_pxSerial = 0;
+constexpr int kRing = 7;
+uint8_t* g_map[kRing] = {};         // mémoire partagée avec la carte graphique
+UINT g_pitch = 0;                   // connue une fois cette mémoire créée
+int g_ready = -1;                   // la case prête à partir, ou -1 : l'image est encore dans g_px
+uint64_t g_slotOf[kRing] = {};      // l'image de la vidéo que contient chaque case, 0 pour les autres
 inline uint32_t swap(uint32_t p) { return 0xFF000000u | (p & 0x00FF00) | (p >> 16 & 255) | (p & 255) << 16; }
 // Une télé agrandie par le jeu ne montre que le bas de sa surface, étiré en hauteur : agrandie 1,8 fois, les 55 % du bas
 // (mesuré sur une photo du jeu). On dessine donc tout dans cette partie, et l'image retrouve ses proportions.
@@ -191,17 +201,50 @@ void compose(const FrameP& v, const FrameP& u, int splash, std::vector<uint32_t>
     for (uint32_t& p : out) p = 0xFF000000u | lut[p & 255] | lut[p >> 8 & 255] << 8 | lut[p >> 16 & 255] << 16;
 }
 void worker() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     std::vector<uint32_t> px;
     uint64_t did = 0;
+    int slot = 0;
     for (;;) {
         FrameP v, u;
         int sp;
+        UINT pitch;
+        if (g_direct) {
+            FrameP f[3], todo;
+            const int n = g_ahead(f, 3);
+            {
+                std::unique_lock<std::mutex> l(g_mx);
+                pitch = g_pitch;
+                if (pitch && !g_splash) for (int i = 0; i < n && !todo; i++) if (std::find(g_slotOf, g_slotOf + kRing, f[i]->serial) == g_slotOf + kRing) todo = f[i];
+                if (!todo) g_cv.wait_for(l, std::chrono::milliseconds(4), [&] { return g_wantSerial != did; });
+            }
+            if (todo) {
+                compose(todo, nullptr, 0, px);
+                slot = (slot + 1) % kRing;
+                { std::lock_guard<std::mutex> l(g_mx); g_slotOf[slot] = 0; if (g_ready == slot) g_ready = -1; }
+                for (int y = 0; y < kH; y++) memcpy(g_map[slot] + size_t(y) * pitch, &px[size_t(y) * kW], size_t(kW) * 4);
+                std::lock_guard<std::mutex> l(g_mx);
+                g_slotOf[slot] = todo->serial;
+                continue;
+            }
+            std::lock_guard<std::mutex> l(g_mx);
+            if (g_wantSerial == did) continue;
+        }
         {
             std::unique_lock<std::mutex> l(g_mx);
-            g_cv.wait(l, [&] { return g_wantSerial != did; });
-            did = g_wantSerial, v = g_video, u = g_ui, sp = g_splash;
+            g_cv.wait(l, [&] { return g_wantSerial != did || g_direct; });
+            if (g_wantSerial == did) continue;
+            did = g_wantSerial, v = g_video, u = g_ui, sp = g_splash, pitch = g_pitch;
         }
         compose(v, u, sp, px);
+        if (pitch) {  // 5 Mo à recopier : ici, pour ne pas faire attendre l'image du jeu
+            slot = (slot + 1) % kRing;
+            { std::lock_guard<std::mutex> l(g_mx); g_slotOf[slot] = 0; if (g_ready == slot) g_ready = -1; }
+            for (int y = 0; y < kH; y++) memcpy(g_map[slot] + size_t(y) * pitch, &px[size_t(y) * kW], size_t(kW) * 4);
+            std::lock_guard<std::mutex> l(g_mx);
+            g_ready = slot, g_pxSerial = did;
+            continue;
+        }
         std::lock_guard<std::mutex> l(g_mx);
         g_px.swap(px), g_pxSerial = did;
     }
@@ -261,10 +304,7 @@ void saveShot(const uint8_t* p, UINT w, UINT h, UINT pitch, DXGI_FORMAT f) {
     }
     if (FILE* out = _wfopen((g_paths.dir + L"\\cache\\" + wide(g_shotName) + L".bmp").c_str(), L"wb")) fwrite(o.data(), 1, o.size(), out), fclose(out);
 }
-constexpr int kRing = 4;
 ID3D12Resource* g_up[kRing] = {};
-uint8_t* g_map[kRing] = {};
-int g_upAt = 0;
 uint64_t g_sent = 0;
 ID3D12Device* g_dev = nullptr;
 D3D12_PLACED_SUBRESOURCE_FOOTPRINT g_fp{};
@@ -398,7 +438,8 @@ bool nextWay() {  // passe à la façon suivante ; faux s'il n'y en a plus
 }
 void splash(int n) {
     std::lock_guard<std::mutex> l(g_mx);
-    g_splash = n;
+    g_splash = n, g_direct = false;
+    std::fill(g_slotOf, g_slotOf + kRing, 0);  // la taille visible a pu changer
     want();
 }
 void bind() {
@@ -460,13 +501,20 @@ void ecranFerme(const GameTv&) {
     leaveBody(), g_body = false;
     // la surface reste pour la prochaine fois : le jeu la rendra en se fermant
     std::lock_guard<std::mutex> l(g_mx);
-    g_video = g_ui = nullptr, g_splash = 0;
+    g_video = g_ui = nullptr, g_splash = 0, g_direct = false;
+    std::fill(g_slotOf, g_slotOf + kRing, 0);
 }
 void ecranImage(FrameP v, FrameP u) {
     std::lock_guard<std::mutex> l(g_mx);
+    const bool direct = v && !u && !g_splash && g_ahead && g_pitch;
+    if (g_direct != direct) {
+        g_direct = direct;
+        if (!direct) g_video.reset();  // la composer ici, même si elle vient de passer
+        g_cv.notify_one();
+    }
     if (g_video == v && g_ui == u) return;
     g_video = v, g_ui = u;
-    if (!g_splash) want();
+    if (!g_splash && !direct) want();
 }
 Ecran ecranTick(const float* clip, float aspect, bool phone, const std::function<bool(float, float)>& clear) {
     static int barriers = 0, told = 0;
@@ -607,6 +655,7 @@ void ecranPresent(const VhPresent* in) {
         age++;
         if (g_dev != dev || !g_up[0]) {
             g_dev = dev;
+            { std::lock_guard<std::mutex> l(g_mx); g_pitch = 0, g_ready = -1; }
             D3D12_RESOURCE_DESC td = rt->GetDesc();
             td.Flags = D3D12_RESOURCE_FLAG_NONE;
             UINT64 total = 0;
@@ -623,18 +672,28 @@ void ecranPresent(const VhPresent* in) {
         }
         // quelques images d'avance pour voir dans quel état le jeu range la surface
         bool fresh = false;
+        static int slot = 0;
         if (age > 6 || g_barriers > 0) {
             std::lock_guard<std::mutex> l(g_mx);
-            if (g_pxSerial != g_sent && g_px.size() == size_t(kW) * kH) {
-                g_upAt = (g_upAt + 1) % kRing;
-                for (int y = 0; y < kH; y++) memcpy(g_map[g_upAt] + size_t(y) * g_fp.Footprint.RowPitch, &g_px[size_t(y) * kW], size_t(kW) * 4);
-                g_sent = g_pxSerial, fresh = true;
+            static uint64_t went = 0;  // la dernière image de vidéo partie
+            if (g_direct) {
+                const uint64_t now = g_shown();
+                int k = -1;
+                for (int i = 0; i < kRing; i++) if (g_slotOf[i] && g_slotOf[i] <= now && (k < 0 || g_slotOf[i] > g_slotOf[k])) k = i;
+                static uint64_t missed = 0;
+                if (k >= 0 && g_slotOf[k] < now && missed != now) missed = now, g_lateFrames++;
+                if (k >= 0 && (g_slotOf[k] != went || age == 7)) slot = k, went = g_slotOf[k], fresh = true;
+                g_sent = g_pxSerial;
+            } else if (g_pxSerial != g_sent && g_ready >= 0) went = 0, slot = g_ready, g_sent = g_pxSerial, fresh = true;
+            else if (g_pxSerial != g_sent && g_px.size() == size_t(kW) * kH) {  // la toute première
+                for (int y = 0; y < kH; y++) memcpy(g_map[0] + size_t(y) * g_fp.Footprint.RowPitch, &g_px[size_t(y) * kW], size_t(kW) * 4);
+                slot = g_ready = 0, g_pitch = g_fp.Footprint.RowPitch, g_sent = g_pxSerial, fresh = true;
             }
         }
         if (fresh) {
             ID3D12GraphicsCommandList7* l7 = nullptr;
             const bool seven = g_bar7 && SUCCEEDED(cl->QueryInterface(IID_PPV_ARGS(&l7)));
-            D3D12_TEXTURE_COPY_LOCATION dst{rt, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}}, src{g_up[g_upAt], D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
+            D3D12_TEXTURE_COPY_LOCATION dst{rt, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}}, src{g_up[slot], D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
             dst.SubresourceIndex = 0, src.PlacedFootprint = g_fp;
             if (seven) {
                 const auto lay = g_readLayout == ~0u ? D3D12_BARRIER_LAYOUT_GENERIC_READ : (D3D12_BARRIER_LAYOUT)g_readLayout.load();
@@ -744,8 +803,13 @@ void ecranPresent(const VhPresent* in) {
     }
 }
 
+void ecranSource(std::function<int(FrameP*, int)> ahead, std::function<uint64_t()> shown) {
+    std::lock_guard<std::mutex> l(g_mx);
+    g_ahead = std::move(ahead), g_shown = std::move(shown);
+}
 void ecranLumiere(int n) {  // 0 normale, 1 plus claire, 2 plus sombre
     g_gamma = n == 1 ? 0.75f : n == 2 ? 1.35f : 1.f;
     std::lock_guard<std::mutex> l(g_mx);
     if (g_on && !g_splash) want();
+    std::fill(g_slotOf, g_slotOf + kRing, 0);  // les images déjà prêtes ont l'ancienne lumière
 }

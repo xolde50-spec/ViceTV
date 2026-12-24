@@ -1,6 +1,7 @@
 // L'image dans le jeu : un rectangle posé sur la télé (ou dans un coin de l'écran), dessiné par la carte graphique
 // dans l'image du jeu. Une texture, deux triangles.
 #pragma once
+#include <functional>
 #include "player.h"
 
 struct V3 { float x = 0, y = 0, z = 0; };
@@ -33,7 +34,8 @@ struct View {
     bool video = true, ui = false;  // la vidéo, et l'appli par-dessus
 };
 void viewSet(const View& v);        // fil des scripts, à chaque image du jeu
-void viewFrame(FrameP f);           // la dernière image de la vidéo (ou rien)
+void viewFrame(FrameP f);
+void viewSource(std::function<int(FrameP*, int)> ahead, std::function<uint64_t()> shown);  // la vidéo, prise directement au lecteur           // la dernière image de la vidéo (ou rien)
 void viewUi(FrameP f);              // l'appli en format télé
 void cornersOf(const Tv& t, V3 out[4]);
 void project(const Cam& c, const V3 p[4], float out[16]);

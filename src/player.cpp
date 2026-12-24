@@ -233,11 +233,12 @@ static std::atomic<bool> g_noHw{false};
 constexpr int kRate = 48000, kBlock = kRate / 25, kBlocks = 6;  // blocs de 40 ms
 constexpr int kFps = 30;
 constexpr size_t kMaxFrames = 10;
+std::atomic<int> g_lateFrames{0};
 struct Player::Run {
     std::atomic<bool> stop{false};  // plus personne ne veut de cette lecture : ne redevient jamais faux
     std::atomic<bool> end{false};   // fin de cet essai
     std::atomic<bool> videoDone{false}, audioDone{false};
-    bool fromCache = false, hw = true, again = false;
+    bool fromCache = false, hw = true, again = false, sound = false;  // SOUND : la radio, le son seul
     int refused = 0;
     std::mutex mx;
     std::condition_variable cv;
@@ -276,6 +277,7 @@ bool Player::put(Run& r, PS s) {  // l'état, sauf si on est passé à autre cho
 void Player::begin(double from, bool resolved, int delay) {
     auto r = m_run = std::make_shared<Run>();
     m_base = from, m_clock = 0, m_dropped = 0;
+    m_soundNow = r->sound = m_sound;
     const int q = m_quality;
     std::thread([this, r, from, resolved, q, delay] {
         if (delay) Sleep(delay);
@@ -301,7 +303,29 @@ void Player::seek(double t) {
     drop(PS::Buffering);
     begin(std::max(0.0, t), true, delay);
 }
+void Player::soundOnly(bool on) {
+    m_sound = on;
+    if (m_soundNow == on || (m_state != PS::Playing && m_state != PS::Buffering)) return;
+    std::lock_guard<std::mutex> l(m_ctl);
+    if (m_state != PS::Playing && m_state != PS::Buffering) return;
+    const bool hls = m_vid && (m_vid->kind == 1 || m_vid->kind == 3);  // Twitch a une adresse à part pour le son seul
+    const double at = m_live ? 0 : position();
+    tvLog("%s", on ? "radio : le son seul" : "radio : l'image revient");
+    m_paused = false;
+    drop(hls ? PS::Resolving : PS::Buffering);
+    {
+        std::lock_guard<std::mutex> k(m_mx);
+        m_now.reset(), m_next[0].reset(), m_next[1].reset();
+    }
+    begin(at, !hls, 0);
+}
 void Player::setPaused(bool p) { m_paused = p; }
+int Player::ahead(FrameP* out, int n) {
+    std::lock_guard<std::mutex> l(m_mx);
+    int k = 0;
+    for (const FrameP* f : {&m_now, &m_next[0], &m_next[1]}) if (k < n && *f) out[k++] = *f;
+    return k;
+}
 FrameP Player::frame() { std::lock_guard<std::mutex> l(m_mx); return m_now; }
 void Player::fail(Run& r, const std::string& why) {
     {
@@ -330,6 +354,7 @@ bool Player::resolve(Run& r, int quality) {
         v = *m_vid;
     }
     Stream s;
+    if (r.sound && (v.kind == 1 || v.kind == 3)) quality = 0;
     if (!resolveStream(v, quality, s, &r.stop)) {
         fail(r, s.error.empty() ? T("Impossible d'ouvrir cette vidéo") : s.error);
         return false;
@@ -409,13 +434,15 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     {
         std::lock_guard<std::mutex> l(r->mx);
         r->videoDone = r->audioDone = false, r->rd = r->wr = 0, r->frames.clear();
+        r->ring.assign(size_t(kRate) * 2 * (r->sound ? 12 : 2), 0);  // la radio garde 12 s d'avance : 2 Mo, rien à côté des images
     }
     const int H = quality, W = (quality * 16 / 9 + 1) & ~1;
     static std::atomic<int> serial{0};
     const std::wstring base = L"\\\\.\\pipe\\vicetv-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++serial);
     PipeIn vp, ap;
-    if (!vp.create(base + L"-v", 1 << 20) || !ap.create(base + L"-a", 1 << 17)) return fail(*r, T("Erreur Windows (tuyau)"));
-    const bool hw = r->hw && !g_noHw;
+    const bool snd = r->sound;
+    if ((!snd && !vp.create(base + L"-v", 1 << 20)) || !ap.create(base + L"-a", 1 << 17)) return fail(*r, T("Erreur Windows (tuyau)"));
+    const bool hw = r->hw && !g_noHw && !snd;
     std::wstring v, a, ua;
     {
         std::lock_guard<std::mutex> l(m_mx);
@@ -428,6 +455,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
             if (u.find(L".m3u8") != std::wstring::npos) o += L" -http_multiple 0";  // la même connexion sert à tout, 0,2 s de gagnées
             // une rediffusion d'un direct pas encore fini commence quand même au début
             if (!m_live && u.find(L".m3u8") != std::wstring::npos) o += L" -live_start_index 0";
+            if (snd && m_live) o += L" -live_start_index -7";  // un direct qu'on écoute peut avoir quelques secondes de retard : plus aucune coupure
             if (!ua.empty()) o += L" -user_agent " + quoteArg(ua);
         }
         if (from > 0.5) o += L" -ss " + std::to_wstring(from);
@@ -438,6 +466,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
                        L" -map 0:v:0 -vf " + quoteArg(L"fps=" + std::to_wstring(kFps) + L":start_time=0,scale=" + size + L":force_original_aspect_ratio=decrease:flags=fast_bilinear,pad=" + size + L":(ow-iw)/2:(oh-ih)/2,format=bgra") +
                        L" -f rawvideo -y " + quoteArg(base + L"-v") + L" -map " + (a.empty() ? L"0:a:0" : L"1:a:0") +
                        L" -af aresample=async=1:first_pts=0 -ac 2 -ar 48000 -f s16le -y " + quoteArg(base + L"-a");
+    if (snd) cmd = quoteArg(g_paths.ffmpeg) + L" -hide_banner -nostdin -loglevel error -threads 1" + input(a.empty() ? v : a) + L" -map 0:a:0 -vn -af aresample=async=1:first_pts=0 -ac 2 -ar 48000 -f s16le -y " + quoteArg(base + L"-a");
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE err = CreateFileW((g_paths.dir + L"\\ffmpeg.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, 0, nullptr);
     PROCESS_INFORMATION pi{};
@@ -445,10 +474,16 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     CloseHandle(err);
     if (!ok) return fail(*r, T("ffmpeg introuvable (mod radio)"));
     r->ff = pi.hProcess;
+    // Lancé derrière le jeu, il prenait du retard quand le processeur est chargé. Il fait peu de choses, mais à l'heure.
+    SetPriorityClass(pi.hProcess, NORMAL_PRIORITY_CLASS);
+    PROCESS_POWER_THROTTLING_STATE eco{PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, 0};
+    SetProcessInformation(pi.hProcess, ProcessPowerThrottling, &eco, sizeof(eco));
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     const ULONGLONG t0 = GetTickCount64();
 
     // le son : tuyau -> réserve de 2 s
     std::thread at([&, r] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         std::vector<int16_t> b(kBlock * 2);
         if (ap.connect(r->end, r->ff))
             for (;;) {
@@ -466,8 +501,9 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     });
     // l'image : tuyau -> 10 images d'avance au plus
     std::thread vt([&, r] {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         uint64_t n = 0;
-        if (vp.connect(r->end, r->ff))
+        if (!snd && vp.connect(r->end, r->ff))
             for (;; n++) {
                 FrameP f;
                 {
@@ -509,11 +545,15 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     double wall = 0;
     ULONGLONG last = GetTickCount64(), report = last;
     int shown = 0;
-    ULONGLONG lastShown = last;
+    ULONGLONG lastShown = last, drawnAt = last;
     bool stuck = false;
     timeBeginPeriod(1);
     ULONGLONG moved = last;
     double lastClock = 0;
+    // Réserve vide : on s'arrête une fois, le temps de la refaire, au lieu de repartir aussitôt et de saccader sans fin.
+    // Si ça recommence, la pause est plus longue : un direct garde alors ce retard comme marge.
+    ULONGLONG dryAt = 0, dryEnd = 0, dryLast = 0, slowest = 0;
+    int dries = 0, dryAll = 0;
     while (!r->end) {
         const ULONGLONG now = GetTickCount64();
         const bool p = m_paused;
@@ -528,12 +568,13 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
             have = r->have(), nf = r->frames.size();
         }
         if (!started) {
-            if ((have >= size_t(kBlock) * 2 * 5 || r->audioDone) && (nf >= 2 || r->videoDone) && (nf || have)) {
+            if ((have >= size_t(kBlock) * 2 * (m_live ? 20 : 8) || r->audioDone) && (nf >= (m_live ? 8u : 3u) || r->videoDone) && (nf || have)) {
                 started = true, moved = now;
-                if (!hw && r->hw == false) g_noHw = true;  // il marche là où la carte graphique refusait
+                if (!hw && !snd && r->hw == false) g_noHw = true;  // il marche là où la carte graphique refusait
                 if (!put(*r, PS::Playing)) break;
                 const ULONGLONG click = m_clickAt.exchange(0);
-                if (click) tvLog("première image %.1f s après le clic (adresse %.1f s, ouverture %.1f s), %dx%d", (now - click) / 1000.0, (t0 - click) / 1000.0, (now - t0) / 1000.0, W, H);
+                if (snd) tvLog("radio : le son après %llu ms", now - t0);
+                else if (click) tvLog("première image %.1f s après le clic (adresse %.1f s, ouverture %.1f s), %dx%d", (now - click) / 1000.0, (t0 - click) / 1000.0, (now - t0) / 1000.0, W, H);
                 else tvLog("lecture au bout de %llu ms, %dx%d", now - t0, W, H);
             } else if (r->videoDone && r->audioDone) {
                 break;
@@ -545,7 +586,16 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
                 continue;
             }
         }
-        if (sound && !p)
+        if (started && sound && !p && !dryAt && have < size_t(kBlock) * 2 && !r->audioDone && (snd || !r->videoDone)) {
+            bool quiet = true;
+            for (int i = 0; i < kBlocks; i++) quiet &= (hd[i].dwFlags & WHDR_DONE) != 0;
+            if (quiet) {
+                dries = dryLast && now - dryLast < 120000 ? dries + 1 : 1, dryAll++;
+                dryAt = dryLast = now, dryEnd = now + std::min(dries, 4) * (m_live ? 700 : 400);
+            }
+        }
+        if (dryAt && (r->audioDone || (r->videoDone && !snd) || now - dryAt > 8000 || (now >= dryEnd && have >= size_t(kRate) * 2 * (snd && m_live ? 3 : 1) && (snd || nf >= 8)))) dryAt = 0, moved = now;
+        if (sound && !p && !dryAt)
             for (int i = 0; i < kBlocks; i++) {
                 if (!(hd[i].dwFlags & WHDR_DONE)) continue;
                 const float want = m_volume;
@@ -553,7 +603,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
                 {
                     std::lock_guard<std::mutex> l(r->mx);
                     const size_t n = blocks[i].size(), k = std::min(n, r->have());
-                    if (k == n || (r->audioDone && !(r->videoDone && r->frames.empty()))) {
+                    if (k == n || (r->audioDone && (k || !(r->videoDone && r->frames.empty())))) {
                         for (size_t j = 0; j < n; j++) {
                             const float g = vol + (want - vol) * float(j) / n;  // pas de clic quand le volume bouge
                             blocks[i][j] = j < k ? (int16_t)(r->ring[(r->rd + j) % r->ring.size()] * g) : 0;
@@ -571,7 +621,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
         last = now;
         if (sound) {  // casque débranché : l'heure du son s'arrête, celle de Windows prend la suite
             if (m_clock != lastClock || p || !have) lastClock = m_clock, moved = now;
-            else if (now - moved > 3000) sound = false, lost = true, wall = lastClock, tvLog("la carte son ne répond plus");
+            else if (now - moved > 3000 && !dryAt) sound = false, lost = true, wall = lastClock, tvLog("la carte son ne répond plus");
         }
         if (lost) {  // plus de son : on vide quand même la réserve
             std::lock_guard<std::mutex> l(r->mx);
@@ -597,26 +647,35 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
                 f = r->frames.front();
                 r->frames.pop_front();
             }
-            const bool over = r->videoDone && r->frames.empty() && (r->audioDone && !r->have());
+            bool over = r->videoDone && r->frames.empty() && (r->audioDone && !r->have());
+            if (over && sound && !p) for (auto& h : hd) over &= (h.dwFlags & WHDR_DONE) != 0;  // les dernières notes sortent encore
+            FrameP nx[2];
+            for (size_t i = 0; i < 2 && i < r->frames.size(); i++) nx[i] = r->frames[i];
             l.unlock();
 #ifdef TESTFREEZE
             static ULONGLONG t0 = now;
             if (now - t0 > 12000 && now - t0 < 18000) f = nullptr;
 #endif
-            if (f || p || !started || r->videoDone) lastShown = now;
+            if (f && !p && shown) slowest = std::max(slowest, now - drawnAt);
+            if (f || p) drawnAt = now;
+            if (f || p || !started || r->videoDone || (dryAt && nf && now - dryAt < 6000)) lastShown = now;
             if (f) {
                 shown++;
                 FrameP old;
                 {
                     std::lock_guard<std::mutex> k(m_mx);
                     old = m_now;
-                    if (!r->stop) m_now = f;
+                    if (!r->stop) m_now = f, m_shown = f->serial;
                 }
                 if (old) {
                     std::lock_guard<std::mutex> k(r->mx);
                     if (r->spare.size() < 4 && old->w == W && old->h == H) r->spare.push_back(old);
                 }
                 r->cv.notify_all();
+            }
+            if (nx[0] != m_next[0] || nx[1] != m_next[1]) {
+                std::lock_guard<std::mutex> k(m_mx);
+                if (!r->stop) m_next[0].swap(nx[0]), m_next[1].swap(nx[1]);
             }
             if (over) break;
             if (m_live && now - lastShown > 4000 && clock > 2) {  // le son continue mais l'image est figée (vu sur Twitch après une pub)
@@ -625,8 +684,9 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
             }
         }
         if (now - report > 30000) {
-            tvLog("30 s : %d images montrées, %d sautées, réserve %d images et %.1f s de son", shown, (int)m_dropped, (int)nf, have / 2.0 / kRate);
-            report = now, shown = 0;
+            if (snd) tvLog("radio, 30 s : réserve %.1f s de son, %d pauses", have / 2.0 / kRate, dryAll);
+            else tvLog("30 s : %d images montrées, %d sautées, réserve %d images et %.1f s de son, %d pauses, plus long trou %llu ms, %d en retard au dessin", shown, (int)m_dropped, (int)nf, have / 2.0 / kRate, dryAll, slowest, g_lateFrames.exchange(0));
+            report = now, shown = 0, slowest = 0;
         }
         Sleep(p ? 30 : 6);
     }
@@ -673,7 +733,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     bool net = alive;
     for (const char* k : {"HTTP error", "Server returned", "Failed to resolve", "Connection", "timed out", "I/O error"}) net |= why.find(k) != std::string::npos;
     tvLog("ffmpeg n'a rien donné : %s", why.substr(0, 300).c_str());
-    if (hw && !net) {
+    if (hw && !net) {  // jamais pour la radio : rien à décoder
         r->hw = false;
         tvLog("nouvel essai avec le processeur");
         return main(r, from, true, quality);
@@ -690,7 +750,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
         if (!put(*r, PS::Resolving) || !patient(*r, ms)) return;
         return main(r, from, true, quality);
     }
-    resolveForget(cur, quality);
+    resolveForget(cur, snd && (cur.kind == 1 || cur.kind == 3) ? 0 : quality);
     if ((r->fromCache || resolved) && !r->again) {  // l'adresse avait servi ou attendu : on en demande une neuve, une fois
         r->again = true;
         tvLog("adresse périmée ? on en demande une neuve");
