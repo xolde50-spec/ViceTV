@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.2
+  ViceTV 3.3
   YouTube and Twitch right inside GTA VI
   Mod made by xolde
 ==============================================================
@@ -25,7 +25,9 @@ WHAT IT ADDS
 - Favourites, next video, 10-second skips, volume.
 - Plays a YouTube or Twitch link you copied.
 - 360p, 480p, 720p or 1080p.
-- Keyboard or controller, in English or French.
+- Keyboard or controller.
+- 12 languages: English, French, Spanish, German, Portuguese, Italian,
+  Polish, Russian, Turkish, Chinese, Japanese and Korean.
 
 
 WHAT YOU NEED
@@ -45,7 +47,8 @@ INSTALL
 1. Close the game.
 2. Right-click the zip, then "Extract All".
 3. In the extracted folder, double-click Installer.bat.
-   It asks for your language, finds your game and copies the mod.
+   It asks for your language, finds your game and copies the mod. Press
+   Enter for English, or to keep the language you already use.
    If ViceHook is missing, it offers to install it too.
    If Windows shows a warning, it is because the file is not signed.
 4. Start the game, load your save and press F5.
@@ -147,7 +150,9 @@ IF SOMETHING GOES WRONG
   does the rest when it starts.
 - The picture on the TV causes trouble: Settings, "Picture on the TV",
   choose "Overlay".
-- To ask for help, send the file ViceTV\vicetv.log.
+- To ask for help, give your ViceTV version and the message you see. No
+  need to attach a file; keep ViceTV\vicetv.log to yourself, it can
+  contain personal information.
 
 
 GOOD TO KNOW

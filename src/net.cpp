@@ -122,7 +122,7 @@ bool youtubeSearch(const std::string& words, const char* params, std::vector<Vid
     const ULONGLONG t0 = GetTickCount64();
     std::string r;
     int code = http("https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
-                    std::string("{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20261201.01.00\",\"hl\":\"") + (g_lang ? "en\",\"gl\":\"US" : "fr\",\"gl\":\"FR") + "\"}},\"query\":\"" + esc(words) + "\",\"params\":\"" + params + "\"}",
+                    std::string("{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20261201.01.00\",\"hl\":\"") + kLangs[g_lang].hl + "\",\"gl\":\"" + kLangs[g_lang].gl + "\"}},\"query\":\"" + esc(words) + "\",\"params\":\"" + params + "\"}",
                     {"Content-Type: application/json"}, r);
     if (code == 200) videos(J::parse(r), out);
     if (out.empty()) {  // YouTube a changé quelque chose : l'outil, plus lent, sait encore faire
@@ -157,7 +157,7 @@ bool goodPlaylist(const std::string& s) {
     for (unsigned char c : s) if (!(isalnum(c) || c == '_' || c == '-')) return false;
     return s != "WL" && s != "LL";
 }
-static std::string client() { return std::string("{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20261201.01.00\",\"hl\":\"") + (g_lang ? "en\",\"gl\":\"US" : "fr\",\"gl\":\"FR") + "\"}},"; }
+static std::string client() { return std::string("{\"context\":{\"client\":{\"clientName\":\"WEB\",\"clientVersion\":\"2.20261201.01.00\",\"hl\":\"") + kLangs[g_lang].hl + "\",\"gl\":\"" + kLangs[g_lang].gl + "\"}},"; }
 static void lists(const J& j, std::vector<Vid>& out) {
     if (j.t == J::Arr) for (auto& x : j.a) lists(x, out);
     if (j.t != J::Obj) return;
@@ -235,7 +235,7 @@ std::vector<std::string> youtubeSuggest(const std::string& words) {
     std::vector<std::string> v;
     std::string r;
     J j;
-    if (http("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&oe=utf-8&" + std::string(g_lang ? "hl=en&gl=US" : "hl=fr&gl=FR") + "&q=" + urlEnc(words), "", {}, r, 4000) == 200)
+    if (http("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&oe=utf-8&" + std::string("hl=") + kLangs[g_lang].hl + "&gl=" + kLangs[g_lang].gl + "&q=" + urlEnc(words), "", {}, r, 4000) == 200)
         for (auto& s : (j = J::parse(r))[1].a) if (v.size() < 6) v.push_back(clean(s.str()));
     return v;
 }
@@ -250,7 +250,7 @@ static std::string people(double n) {
     char b[32];
     if (n >= 1000) snprintf(b, sizeof(b), "%.1f k", n / 1000);
     else snprintf(b, sizeof(b), "%.0f", n);
-    for (char* p = b; *p; p++) if (*p == '.' && !g_lang) *p = ',';
+    for (char* p = b; *p; p++) if (*p == '.' && kLangs[g_lang].comma) *p = ',';
     return b;
 }
 static void fillLive(Vid& v, const J& s) {
@@ -263,7 +263,7 @@ static void fillLive(Vid& v, const J& s) {
 bool twitchTop(std::vector<Vid>& out, std::string& err) {
     out.clear();
     const ULONGLONG t0 = GetTickCount64();
-    J d = gql(std::string("{\"query\":\"query{streams(first:24,options:{sort:VIEWER_COUNT,broadcasterLanguages:[") + (g_lang ? "EN" : "FR") + "]}){edges{node{title viewersCount previewImageURL(width:640,height:360) "
+    J d = gql(std::string("{\"query\":\"query{streams(first:24,options:{sort:VIEWER_COUNT,broadcasterLanguages:[") + kLangs[g_lang].twitch + "]}){edges{node{title viewersCount previewImageURL(width:640,height:360) "
               "broadcaster{login displayName profileImageURL(width:70)} game{displayName}}}}}\"}");
     for (auto& e : d["streams"]["edges"].a) {
         const J& n = e["node"];
@@ -296,7 +296,7 @@ static std::string count(double n) {  // 850, 9,4 k, 121 k, 1,7 M
     if (n >= 999500) snprintf(b, sizeof(b), n >= 9950000 ? "%.0f M" : "%.1f M", n / 1e6);
     else if (n >= 1000) snprintf(b, sizeof(b), n >= 9950 ? "%.0f k" : "%.1f k", n / 1000);
     else snprintf(b, sizeof(b), "%.0f", n);
-    for (char* p = b; *p; p++) if (*p == '.' && !g_lang) *p = ',';
+    for (char* p = b; *p; p++) if (*p == '.' && kLangs[g_lang].comma) *p = ',';
     return b;
 }
 static std::string lenText(double t) {
@@ -315,14 +315,9 @@ static std::string ago(const std::string& iso) {  // 2026-12-22T16:45:08Z -> « 
     if (!SystemTimeToFileTime(&t, &a)) return "";
     GetSystemTimeAsFileTime(&b);
     const double dt = std::max(0.0, ((double)(uint64_t(b.dwHighDateTime) << 32 | b.dwLowDateTime) - (double)(uint64_t(a.dwHighDateTime) << 32 | a.dwLowDateTime)) / 1e7);
-    struct { double unit; const char *one, *more; } u[] = {{31557600, "an", "ans"}, {2629800, "mois", "mois"}, {604800, "semaine", "semaines"}, {86400, "jour", "jours"}, {3600, "heure", "heures"}, {60, "minute", "minutes"}};
-    if (g_lang) {
-        const char* en[] = {"year", "month", "week", "day", "hour", "minute"};
-        for (int k = 0; k < 6; k++) if (const int c = (int)(dt / u[k].unit)) return std::to_string(c) + " " + en[k] + (c > 1 ? "s" : "") + " ago";
-        return "just now";
-    }
-    for (auto& x : u) if (dt >= x.unit) return "il y a " + std::to_string((int)(dt / x.unit)) + " " + (dt / x.unit < 2 ? x.one : x.more);
-    return "à l'instant";
+    const double u[6] = {31557600, 2629800, 604800, 86400, 3600, 60};
+    for (int k = 0; k < 6; k++) if (dt >= u[k]) return agoText(k, (int)(dt / u[k]));
+    return agoText(0, 0);
 }
 static std::string join(std::initializer_list<std::string> v) {
     std::string o;

@@ -1,21 +1,32 @@
-﻿# ViceTV 3.2, créé par xolde : copie le mod dans le dossier "mods" du jeu, et ViceHook s'il manque.
+﻿# ViceTV 3.3, créé par xolde : copie le mod dans le dossier "mods" du jeu, et ViceHook s'il manque.
 param([string]$Dossier, [string[]]$Chercher, [switch]$SansQuestion, [string]$Langue)
 $ErrorActionPreference = 'Stop'
 $ici = Split-Path -Parent $MyInvocation.MyCommand.Path
 $source = Join-Path (Split-Path -Parent $ici) 'mods'
 $sep = [IO.Path]::DirectorySeparatorChar
 
-# ---- La langue : celle de Windows proposée d'abord. Elle vaut aussi pour le mod.
-$enFr = (Get-UICulture).TwoLetterISOLanguageName -eq 'fr'
-if ($Langue) { $enFr = $Langue -like 'fr*' }
+# ---- La langue du mod : l'anglais de base. L'installateur, lui, parle anglais ou français.
+$langues = @(@('en', 'English'), @('fr', 'Français'), @('es', 'Español'), @('de', 'Deutsch'), @('pt', 'Português (Brasil)'), @('it', 'Italiano'), @('pl', 'Polski'),
+    @('ru', 'Russian / Русский'), @('tr', 'Türkçe'), @('zh', 'Chinese / 简体中文'), @('ja', 'Japanese / 日本語'), @('ko', 'Korean / 한국어'))
+$code = ''  # vide : rien n'est choisi, on garde celle déjà réglée, sinon l'anglais
+function Trouver($t) {
+    foreach ($l in $langues) { if ($t.Length -ge 2 -and $l[0] -ieq $t.Substring(0, 2)) { return $l[0] } }
+    return ''
+}
+if ($Langue) { $code = Trouver $Langue }
 elseif (-not $SansQuestion) {
     Write-Host ''
-    Write-Host '  Langue / Language' -ForegroundColor White
-    Write-Host '    1. Français'
-    Write-Host '    2. English'
-    $c = (Read-Host "  1 / 2  ($(if ($enFr) { 'Entrée = 1' } else { 'Enter = 2' }))").Trim()
-    if ($c -match '^(1|f)') { $enFr = $true } elseif ($c -match '^(2|e)') { $enFr = $false }
+    Write-Host '  Language' -ForegroundColor White
+    for ($i = 0; $i -lt $langues.Count; $i++) { Write-Host ('  {0,4}. {1}' -f ($i + 1), $langues[$i][1]) }
+    while ($true) {
+        $c = (Read-Host '  1 to 12  (Enter = English, or the one you already use)').Trim()
+        if (-not $c) { break }
+        $n = 0
+        if ([int]::TryParse($c, [ref]$n)) { if ($n -ge 1 -and $n -le $langues.Count) { $code = $langues[$n - 1][0]; break } }
+        else { $code = Trouver $c; if ($code) { break } }
+    }
 }
+$enFr = $code -eq 'fr'
 function L($fr, $en) { if ($enFr) { $fr } else { $en } }
 function Dire($t, $c = 'Gray') { Write-Host "  $t" -ForegroundColor $c }
 function Fin($t) { Write-Host ''; Dire $t 'Red'; exit 1 }
@@ -23,7 +34,7 @@ function Voir($p) { [bool]($p -and [IO.Directory]::Exists($p)) }
 
 Write-Host ''
 Dire '=============================================' 'Magenta'
-Dire (L ' ViceTV 3.2 : YouTube et Twitch dans GTA VI' ' ViceTV 3.2: YouTube and Twitch in GTA VI') 'White'
+Dire (L ' ViceTV 3.3 : YouTube et Twitch dans GTA VI' ' ViceTV 3.3: YouTube and Twitch in GTA VI') 'White'
 Dire (L ' créé par xolde' ' made by xolde') 'White'
 Dire '=============================================' 'Magenta'
 Write-Host ''
@@ -214,9 +225,11 @@ $deno = Join-Path $outils 'deno.exe'  # remplacé par vicetv-js.exe, cent fois p
 try { if ([IO.File]::Exists($deno)) { [IO.File]::Delete($deno) } } catch { }
 # la langue, dans les réglages du mod ; le reste du fichier ne bouge pas
 $ini = Join-Path (Join-Path $cible 'ViceTV') 'ViceTV.ini'
-$code = L 'fr' 'en'
 try {
-    $lignes = @(if ([IO.File]::Exists($ini)) { [IO.File]::ReadAllLines($ini) | Where-Object { $_ -notmatch '^\s*(langue|language)\s*=' } })
+    $avant = @(if ([IO.File]::Exists($ini)) { [IO.File]::ReadAllLines($ini) })
+    if (-not $code) { foreach ($l in $avant) { if ($l -match '^\s*(langue|language)\s*=\s*(\w+)') { $code = Trouver $Matches[2] } } }
+    if (-not $code) { $code = 'en' }
+    $lignes = @($avant | Where-Object { $_ -notmatch '^\s*(langue|language)\s*=' })
     [IO.File]::WriteAllLines($ini, [string[]](@("langue=$code") + $lignes), (New-Object Text.UTF8Encoding $false))
 } catch { }
 foreach ($x in 'disabled', 'off') {  # une ancienne version désactivée dans le lanceur

@@ -22,6 +22,55 @@ std::string utf8(const std::wstring& s) {
     if (n) WideCharToMultiByte(CP_UTF8, 0, s.data(), (int)s.size(), &o[0], n, nullptr, nullptr);
     return o;
 }
+// Le journal peut être montré à d'autres : jamais d'adresse internet ni de nom d'utilisateur dedans.
+// Les adresses des vidéos contiennent celle du joueur : on ne garde que le nom du site, et le numéro d'une vidéo YouTube.
+std::string logClean(const std::string& s) {
+    auto hex = [](char c) { return isxdigit((unsigned char)c) != 0; };
+    auto word = [](char c) { return isalnum((unsigned char)c) != 0; };
+    std::string o;
+    for (size_t i = 0; i < s.size();) {
+        if (s.compare(i, 3, "://") == 0) {
+            size_t e = i + 3;
+            while (e < s.size() && !strchr(" \t\r\n\"'<>", s[e])) e++;
+            const std::string u = s.substr(i + 3, e - i - 3);
+            std::string host = u.substr(0, u.find_first_of("/?#"));
+            if (host.rfind('@') != std::string::npos) host = host.substr(host.rfind('@') + 1);
+            const size_t v = u.find("watch?v=");
+            const bool yt = host == "www.youtube.com" || host == "youtube.com";
+            const size_t d = host.rfind('.');
+            const bool num = host.empty() || host[0] == '[' || d == std::string::npos || isdigit((unsigned char)host.back());
+            const size_t d2 = d == std::string::npos || !d ? std::string::npos : host.rfind('.', d - 1);
+            o += "://" + (num ? std::string("(masqué)") : yt || d2 == std::string::npos ? host : host.substr(d2 + 1));
+            if (yt && v != std::string::npos) o += "/watch?v=" + u.substr(v + 8, 11);
+            i = e;
+            continue;
+        }
+        if ((s.compare(i, 7, "\\Users\\") == 0 || s.compare(i, 7, "/Users/") == 0) && i + 7 < s.size()) {
+            size_t e = i + 7;
+            while (e < s.size() && s[e] != '\\' && s[e] != '/' && s[e] != '"' && s[e] != '\n') e++;
+            o += s.substr(i, 7) + "(masqué)", i = e;
+            continue;
+        }
+        if ((hex(s[i]) || s[i] == ':') && (!i || !(word(s[i - 1]) || s[i - 1] == '.' || s[i - 1] == ':'))) {
+            // 1.2.3.4 ou 2a02:842a::1, aussi écrit avec %3A
+            size_t e = i;
+            int dots = 0, cols = 0, longest = 0, run = 0;
+            bool only = true, twice = false, letters = false;
+            while (e < s.size()) {
+                if (hex(s[e])) { run++; letters |= !isdigit((unsigned char)s[e]); longest = run > longest ? run : longest; e++; }
+                else if (s[e] == ':') { twice |= e > i && s[e - 1] == ':'; cols++, run = 0, e++; }
+                else if (s[e] == '%' && e + 2 < s.size() && s[e + 1] == '3' && (s[e + 2] == 'A' || s[e + 2] == 'a')) cols++, run = 0, e += 3;
+                else if (s[e] == '.' && e + 1 < s.size() && isdigit((unsigned char)s[e + 1])) dots++, run = 0, e++;
+                else break;
+            }
+            only = e >= s.size() || !word(s[e]);
+            const bool v4 = dots == 3 && !cols && !letters && longest <= 3, v6 = longest <= 4 && (cols >= 4 || (twice && cols >= 2));
+            if (only && (v4 || v6)) { o += "(masqué)", i = e; continue; }
+        }
+        o += s[i++];
+    }
+    return o;
+}
 void tvLog(const char* fmt, ...) {
     static std::mutex mx;
     std::lock_guard<std::mutex> l(mx);
@@ -36,8 +85,10 @@ void tvLog(const char* fmt, ...) {
     total += fprintf(f, "[%02d:%02d:%02d.%03d] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
     va_list a;
     va_start(a, fmt);
-    total += vfprintf(f, fmt, a);
+    char b[4096];
+    const int n = vsnprintf(b, sizeof(b), fmt, a);
     va_end(a);
+    if (n > 0) total += fprintf(f, "%s", logClean(b).c_str());
     fputc('\n', f);
     fclose(f);
 }
@@ -469,6 +520,7 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
     if (snd) cmd = quoteArg(g_paths.ffmpeg) + L" -hide_banner -nostdin -loglevel error -threads 1" + input(a.empty() ? v : a) + L" -map 0:a:0 -vn -af aresample=async=1:first_pts=0 -ac 2 -ar 48000 -f s16le -y " + quoteArg(base + L"-a");
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     HANDLE err = CreateFileW((g_paths.dir + L"\\ffmpeg.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, 0, nullptr);
+    struct Sweep { ~Sweep() { DeleteFileW((g_paths.dir + L"\\ffmpeg.log").c_str()); } } sweep;  // il contient l'adresse complète : lu, puis effacé
     PROCESS_INFORMATION pi{};
     bool ok = launch(cmd, err, err, pi);
     CloseHandle(err);

@@ -21,10 +21,16 @@ Mod créé par **xolde**. Mode histoire uniquement.
 - **Reprise, historique et playlists** : une longue vidéo reprend où tu en étais, les vidéos s'enchaînent, et les playlists YouTube s'ouvrent dans l'appli.
 - Favoris, volume, et qualité de 360p à 1080p.
 - Le téléphone sert de **télécommande** : la télé ne montre que la vidéo, et tu passes de l'une à l'autre sans la recommencer.
-- Tout se fait au clavier ou à la manette, **en français ou en anglais**.
+- Tout se fait au clavier ou à la manette, en **12 langues** : anglais, français, espagnol, allemand, portugais, italien, polonais, russe, turc, chinois, japonais et coréen.
 - **Léger** : 32 Mo à télécharger, et rien ne tourne en arrière-plan quand tu ne t'en sers pas.
 
 <img src="images/reglages.png" alt="La page Réglages de ViceTV sur le téléphone" width="260">
+
+## Les nouveautés de la 3.3
+
+- 10 nouvelles langues : espagnol, allemand, portugais, italien, polonais, russe, turc, chinois, japonais et coréen
+- L'anglais est maintenant la langue de base ; choisis la tienne à l'installation ou dans les Réglages
+- Les vidéos proposées, les directs Twitch et le clavier à l'écran suivent ta langue
 
 ## Les nouveautés de la 3.2
 
@@ -83,20 +89,20 @@ Devant une télé du jeu, appuie sur **F5** pour y mettre ViceTV. Avec le mod Ho
 Windows ou ton antivirus peuvent afficher un avertissement : les fichiers ne sont pas signés, et un mod s'ajoute au jeu pendant qu'il tourne. Pour vérifier que ton zip est le bon, compare son empreinte :
 
 ```powershell
-Get-FileHash "ViceTV-3.2-par-xolde.zip"
+Get-FileHash "ViceTV-3.3-par-xolde.zip"
 ```
 
 | Fichier | SHA-256 |
 |---|---|
-| ViceTV-3.2-par-xolde.zip | `9f1a76871dc035f98573e903baa19b48816b8b3b5b18cd34fa1370477605619f` |
-| ViceTV.asi | `46e4acab2d68e7c751b7038aa3ccc350283ae85ea41d7f8b7ff46aa10b10bacd` |
+| ViceTV-3.3-par-xolde.zip | `41048d0a7410b7cf7173c27c5f028bffe76a1e76f94cafc8cab60972ca47ff3d` |
+| ViceTV.asi | `44051cd533ab95fdb7b0d5d18cd6e673292e8769a05ad2eb844c21c40329ad79` |
 
 ## Bon à savoir
 
 - Les pubs Twitch passent, et les rediffusions réservées aux abonnés le restent.
 - Si YouTube ne marche plus, télécharge `yt-dlp_win.zip` depuis la [dernière version](https://github.com/yt-dlp/yt-dlp/releases), renomme-le `yt-dlp.zip` et mets-le dans `ViceTV\tools`, jeu fermé.
 - Pour désinstaller : supprime `ViceTV.asi` et le dossier `ViceTV` dans `mods`.
-- Un problème ? Ouvre une [issue](../../issues) avec ton fichier `mods\ViceTV\vicetv.log`.
+- Un problème ? Ouvre une [issue](../../issues) avec ta version de ViceTV et le message que tu vois. Pas besoin de joindre de fichier ; garde `vicetv.log` pour toi, il peut contenir des informations personnelles.
 
 ## Compiler
 

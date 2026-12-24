@@ -21,10 +21,16 @@ Mod made by **xolde**. Story mode only.
 - **Radio mode**: sound only, phone put away, to drive with it.
 - **Resume, history and playlists**: long videos resume where you left them, videos play one after the other, and YouTube playlists open in the app.
 - Favourites, volume, and quality from 360p to 1080p.
-- Keyboard or controller, **in English or French**.
+- Keyboard or controller, in **12 languages**: English, French, Spanish, German, Portuguese, Italian, Polish, Russian, Turkish, Chinese, Japanese and Korean.
 - **Light**: a 32 MB download, and nothing runs in the background when you are not using it.
 
 <img src="images/settings.png" alt="The ViceTV settings page on the phone" width="260">
+
+## New in 3.3
+
+- 10 new languages: Spanish, German, Portuguese, Italian, Polish, Russian, Turkish, Chinese, Japanese and Korean
+- English is now the default language; choose yours in the installer or in the Settings
+- Suggested videos, Twitch streams and the on-screen keyboard follow your language
 
 ## New in 3.2
 
@@ -83,20 +89,20 @@ In front of a TV in the game, press **F5** to put ViceTV on it. With the Homeste
 Windows or your antivirus may show a warning: the files are not signed, and a mod attaches to the game while it runs. To check that you have the right zip, compare its fingerprint:
 
 ```powershell
-Get-FileHash "ViceTV-3.2-par-xolde.zip"
+Get-FileHash "ViceTV-3.3-par-xolde.zip"
 ```
 
 | File | SHA-256 |
 |---|---|
-| ViceTV-3.2-par-xolde.zip | `9f1a76871dc035f98573e903baa19b48816b8b3b5b18cd34fa1370477605619f` |
-| ViceTV.asi | `46e4acab2d68e7c751b7038aa3ccc350283ae85ea41d7f8b7ff46aa10b10bacd` |
+| ViceTV-3.3-par-xolde.zip | `41048d0a7410b7cf7173c27c5f028bffe76a1e76f94cafc8cab60972ca47ff3d` |
+| ViceTV.asi | `44051cd533ab95fdb7b0d5d18cd6e673292e8769a05ad2eb844c21c40329ad79` |
 
 ## Good to know
 
 - Twitch ads still play, and subscriber-only replays stay that way.
 - If YouTube stops working, download `yt-dlp_win.zip` from the [latest version](https://github.com/yt-dlp/yt-dlp/releases), rename it `yt-dlp.zip` and put it in `ViceTV\tools`, game closed.
 - To uninstall: delete `ViceTV.asi` and the `ViceTV` folder in `mods`.
-- A problem? Open an [issue](../../issues) with your `mods\ViceTV\vicetv.log` file.
+- A problem? Open an [issue](../../issues) with your ViceTV version and the message you see. No need to attach a file; keep `vicetv.log` to yourself, it can contain personal information.
 
 ## Build
 

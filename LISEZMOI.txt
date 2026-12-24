@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.2
+  ViceTV 3.3
   YouTube et Twitch directement dans GTA VI
   Mod créé par xolde
 ==============================================================
@@ -28,7 +28,9 @@ CE QUE LE MOD APPORTE
 - Lecture d'un lien YouTube ou Twitch copié.
 - Qualité au choix : 360p, 480p, 720p ou 1080p.
 - Le téléphone sert de télécommande : la télé ne montre que la vidéo.
-- Tout se fait au clavier ou à la manette, en français ou en anglais.
+- Tout se fait au clavier ou à la manette.
+- 12 langues : anglais, français, espagnol, allemand, portugais,
+  italien, polonais, russe, turc, chinois, japonais et coréen.
 
 
 CE QU'IL FAUT
@@ -49,7 +51,8 @@ INSTALLATION
 2. Clic droit sur le zip, puis "Extraire tout".
 3. Dans le dossier extrait, double-clique sur Installer.bat.
    Il trouve ton jeu tout seul et copie le mod au bon endroit.
-   Il te demande d'abord ta langue.
+   Il te demande d'abord ta langue. Appuie sur Entrée pour l'anglais,
+   ou pour garder celle que tu avais déjà.
    Si ViceHook manque, il te propose de l'installer en même temps.
    Si Windows affiche un avertissement, c'est parce que le fichier
    n'est pas signé.
@@ -165,7 +168,9 @@ EN CAS DE PROBLÈME
   s'occupe du reste au lancement.
 - L'image sur la télé pose problème : Réglages, "Image sur la télé",
   choisis "Par-dessus".
-- Pour demander de l'aide, envoie le fichier ViceTV\vicetv.log.
+- Pour demander de l'aide, donne ta version de ViceTV et le message que
+  tu vois. Pas besoin de joindre de fichier ; garde ViceTV\vicetv.log
+  pour toi, il peut contenir des informations personnelles.
 
 
 BON À SAVOIR

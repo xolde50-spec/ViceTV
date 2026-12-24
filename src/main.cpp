@@ -21,7 +21,7 @@
 HMODULE g_mod;
 static Player* g_player;  // jamais détruit : ses fils peuvent finir après nous
 
-constexpr const char* kVersion = "3.2";
+constexpr const char* kVersion = "3.3";
 
 // ---- Réglages et fichiers
 struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; bool langSet = false, chain = true; std::string keyName = "F5"; } g_set;
@@ -68,20 +68,20 @@ static bool setKey(const std::string& v) {
 static void saveSettings() {
     char b[900];
     snprintf(b, sizeof(b),
-             "; ViceTV\r\n; langue / language : fr, en\r\nlangue=%s\r\n; qualite : 360, 480, 720 ou 1080\r\nqualite=%d\r\nvolume=%d\r\n"
+             "; ViceTV\r\n; language : en, fr, es, de, pt, it, pl, ru, tr, zh, ja, ko\r\nlangue=%s\r\n; qualite : 360, 480, 720 ou 1080\r\nqualite=%d\r\nvolume=%d\r\n"
              "; touche qui ouvre l'appli : une lettre, ou F1 a F12\r\ntouche_rapide=%s\r\n; si l'image de la tele glisse quand tu tournes la camera : 0, 1, 2 ou 3\r\nretard=%d\r\n; l'image dans l'ecran meme de la tele : 1, ou dessinee par-dessus : 0\r\nintegre=%d\r\nlumiere=%d\r\n; enchainer les videos / autoplay : 0, 1\r\nenchainer=%d\r\n",
-             g_lang ? "en" : "fr", g_set.quality, g_set.volume, g_set.keyName.c_str(), g_set.delay, g_set.inside, g_set.light, g_set.chain);
+             kLangs[g_lang].code, g_set.quality, g_set.volume, g_set.keyName.c_str(), g_set.delay, g_set.inside, g_set.light, g_set.chain);
     writeAll(g_paths.dir + L"\\ViceTV.ini", b);
 }
 static void loadSettings() {
-    g_lang = langOfWindows();
+    g_lang = 1;  // l'anglais, tant que rien n'est choisi
     for (const std::string& raw : split(readAll(g_paths.dir + L"\\ViceTV.ini"), "\n")) {
         std::string l = trim(raw);
         size_t e = l.find('=');
         if (l.empty() || l[0] == ';' || e == std::string::npos) continue;
         std::string k = trim(l.substr(0, e)), v = trim(l.substr(e + 1));
         int n = atoi(v.c_str());
-        if (k == "langue" || k == "language") g_lang = v.rfind("fr", 0) != 0, g_set.langSet = true;
+        if (k == "langue" || k == "language") g_lang = langNamed(v), g_set.langSet = true;
         else if (k == "qualite") g_set.quality = n <= 360 ? 360 : n <= 480 ? 480 : n <= 720 ? 720 : 1080;
         else if (k == "volume") g_set.volume = std::clamp(n, 0, 100);
         else if (k == "retard") g_set.delay = std::clamp(n, 0, 3);
@@ -180,10 +180,20 @@ static std::map<std::string, std::shared_ptr<Feed>> g_feeds;  // fil des scripts
 constexpr const char* kVideos = "EgIQAQ%3D%3D";       // vidéos seulement
 constexpr const char* kWeek = "CAMSBAgDEAE%3D";       // les plus vues de la semaine
 struct Chip { const char *name, *query; };
-static const Chip kChips[2][8] = {{{"Musique", "clip officiel rap fr"}, {"Gaming", "gaming fr"}, {"Humour", "humour français"}, {"Foot", "résumé match foot"},
-                                   {"Cinéma", "bande annonce vf"}, {"Actu", "actualité france"}, {"Auto", "essai voiture fr"}, {"Podcast", "podcast français"}},
-                                  {{"Music", "official music video"}, {"Gaming", "gaming"}, {"Comedy", "stand up comedy"}, {"Sports", "sports highlights"},
-                                   {"Movies", "official movie trailer"}, {"News", "world news"}, {"Cars", "car review"}, {"Podcast", "podcast full episode"}}};
+static bool g_latin = false;        // le clavier russe montre les lettres latines
+static const Chip kChips[kLangCount][8] = {
+    {{"Musique", "clip officiel rap fr"}, {"Gaming", "gaming fr"}, {"Humour", "humour français"}, {"Foot", "résumé match foot"}, {"Cinéma", "bande annonce vf"}, {"Actu", "actualité france"}, {"Auto", "essai voiture fr"}, {"Podcast", "podcast français"}},
+    {{"Music", "official music video"}, {"Gaming", "gaming"}, {"Comedy", "stand up comedy"}, {"Sports", "sports highlights"}, {"Movies", "official movie trailer"}, {"News", "world news"}, {"Cars", "car review"}, {"Podcast", "podcast full episode"}},
+    {{"Música", "videoclip oficial"}, {"Gaming", "gaming español"}, {"Humor", "humor monólogos"}, {"Fútbol", "resumen partido fútbol"}, {"Cine", "tráiler oficial español"}, {"Noticias", "noticias de hoy"}, {"Coches", "prueba coche español"}, {"Podcast", "podcast español"}},
+    {{"Musik", "offizielles musikvideo deutschrap"}, {"Gaming", "gaming deutsch"}, {"Comedy", "comedy deutsch"}, {"Fußball", "fußball highlights bundesliga"}, {"Kino", "trailer deutsch"}, {"News", "nachrichten heute"}, {"Autos", "auto test deutsch"}, {"Podcast", "podcast deutsch"}},
+    {{"Música", "clipe oficial"}, {"Gaming", "gameplay português"}, {"Humor", "humor stand up brasil"}, {"Futebol", "melhores momentos futebol"}, {"Cinema", "trailer dublado"}, {"Notícias", "notícias de hoje"}, {"Carros", "avaliação carro"}, {"Podcast", "podcast brasil"}},
+    {{"Musica", "video ufficiale musica italiana"}, {"Gaming", "gaming ita"}, {"Comicità", "comici italiani"}, {"Calcio", "highlights serie a"}, {"Cinema", "trailer italiano"}, {"Notizie", "notizie di oggi"}, {"Auto", "prova auto"}, {"Podcast", "podcast italiano"}},
+    {{"Muzyka", "oficjalny teledysk"}, {"Gaming", "gameplay pl"}, {"Humor", "kabaret stand up"}, {"Piłka", "skrót meczu"}, {"Filmy", "zwiastun pl"}, {"Newsy", "wiadomości dzisiaj"}, {"Auta", "test samochodu"}, {"Podcast", "podcast po polsku"}},
+    {{"Музыка", "официальный клип"}, {"Игры", "прохождение игры"}, {"Юмор", "стендап"}, {"Футбол", "обзор матча"}, {"Кино", "трейлер на русском"}, {"Новости", "новости сегодня"}, {"Авто", "тест драйв"}, {"Подкаст", "подкаст"}},
+    {{"Müzik", "resmi müzik videosu"}, {"Oyun", "oyun videoları türkçe"}, {"Komedi", "stand up türkçe"}, {"Futbol", "maç özeti"}, {"Sinema", "fragman türkçe"}, {"Haberler", "son dakika haberler"}, {"Araba", "araba inceleme"}, {"Podcast", "podcast türkçe"}},
+    {{"音乐", "官方 MV"}, {"游戏", "游戏 实况"}, {"搞笑", "脱口秀 搞笑"}, {"体育", "体育 精彩集锦"}, {"电影", "电影 预告片"}, {"新闻", "今日新闻 中文"}, {"汽车", "汽车 试驾"}, {"播客", "中文播客"}},
+    {{"音楽", "公式 ミュージックビデオ"}, {"ゲーム", "ゲーム実況"}, {"お笑い", "お笑い コント"}, {"スポーツ", "スポーツ ハイライト"}, {"映画", "映画 予告編"}, {"ニュース", "最新ニュース"}, {"車", "車 試乗"}, {"ポッドキャスト", "ポッドキャスト 日本語"}},
+    {{"음악", "공식 뮤직비디오"}, {"게임", "게임 플레이"}, {"코미디", "코미디 개그"}, {"스포츠", "축구 하이라이트"}, {"영화", "영화 예고편"}, {"뉴스", "오늘 뉴스"}, {"자동차", "자동차 시승기"}, {"팟캐스트", "팟캐스트"}}};
 static std::shared_ptr<Feed> feed(const std::string& key, ULONGLONG ttl, std::function<bool(std::vector<Vid>&, std::string&)> load) {
     auto& f = g_feeds[key];
     if (!f) f = std::make_shared<Feed>();
@@ -286,6 +296,10 @@ static std::string fit(const std::string& s, float size, int weight, float max) 
         else hi = m - 1;
     }
     return trim(s.substr(0, at[lo])) + "…";
+}
+static void txtFit(const std::string& s, float x, float cy, float size, uint32_t c, int al, int weight, float max) {
+    const float w = measure(s, size, weight), z = w > max ? std::max(size * 0.72f, size * max / w) : size;
+    txtMid(fit(s, z, weight, max), x, cy, z, c, al, weight);
 }
 static const std::vector<std::string>& wrap(const std::string& s, float size, int weight, float max, int lines) {
     static std::unordered_map<std::string, std::vector<std::string>> known;
@@ -836,8 +850,10 @@ static float card(uint32_t id, const Vid& v, float y, std::function<void()> act)
     pic(v.thumb, 20, y, 472, 266, 16);
     if (f) ring(15, y - 5, 482, 276, kAccent, 20, 3.5f);
     if (v.live) {
-        rbox(32, y + 12, 78, 26, kRed, 7);
-        txtMid(v.kind ? "LIVE" : T("DIRECT"), 71, y + 25, 15, kWhite, 1, 2);
+        const std::string l = v.kind ? "LIVE" : T("DIRECT");
+        const float lw = std::max(78.f, measure(l, 15, 2) + 22);
+        rbox(32, y + 12, lw, 26, kRed, 7);
+        txtMid(l, 32 + lw / 2, y + 25, 15, kWhite, 1, 2);
     } else if (!v.len.empty()) badge(v.len, 482, y + 252, 0x000000C8);
     progress(v, 20, y + 257, 472);
     subsOnly(v, 32, y + 12);
@@ -951,12 +967,19 @@ static const char* const kKnownEn[] = {"caseoh_", "kaicenat", "jynxzi", "ironmou
                                        "valorant", "riotgames", "gamesdonequick", "cohhcarnage", "nickmercs", "clix", "tenz", "myth", "ludwig", "zackrawrr", "emiru", "valkyrae", "disguisedtoast"};
 static const char* const kKnown[] = {"squeezie", "gotaga", "zerator", "otplol_", "domingo", "jltomy", "kamet0", "michou", "anyme023", "locklear", "inoxtag", "aminematue", "lebouseuh", "rebeudeter", "doigby", "byilhann",
                                      "etoiles", "maghla", "sardoche", "samueletienne", "terracid", "joueur_du_grenier", "antoinedaniel", "mistermv", "laink", "ponce", "zacknani", "solary", "theguill84", "littlebigwhale", "xari", "ultia"};
+static const char* const kKnownMore[kLangCount] = {
+    "", "", "ibai auronplay rubius thegrefg illojuan juansguarnizo elxokas rivers_gg mixwell roier quackity ache snoodyboo recuerd0p", "montanablack88 papaplatte trymacs gronkh gronkhtv rumathra shlorox amar zarbex mckytv metashi12 kunshikitty reneredo dracon",
+    "gaules alanzoka casimito cellbit yayahuz jukes felps baiano tck10 nobru rakin kennzy rodil tealzlol", "ilmasseo ilgabbrone grenbaud paoloidolo homyatol tumblurr gskianto dariomocciatwitch xiuder_ jtaz ilgattosultubo nannitwitch babbalucy capitanbarbanera",
+    "ewroon izakooo h2p_gucio overpow kubx mrdzinold nervarien pago3 popo bonkol nieuczesana slayproxx sadeg_sf_official zalewskyy_", "evelone2004 buster bratishkinoff nix stray228 recrent melharucos 5opka dinablin silvername shadowkekw strogo dmitry_lixxx mokrivskiy192",
+    "wtcn levo videoyun jahrein pqueen elraenn mithrain hype zeitzquin serboz onderayanoglu gameparodi", "roger9527 never_loses kspksp zrush blusewilly_retry wtf_winds123 failverde greentea shuteye_orange siaohu_0124",
+    "fps_shaka kato_junichi0817 stylishnoob4 k4sen spygea sasatikk mother3rd vodkavdk yaritaiji yuyuta0702 gutitubo hiiragitsurugi kenki521 indegnasen0706", "god_lita woojungx4 narang_421 auddk_77 zhuvely95"};
 static std::vector<std::string> knownChans() {
     std::vector<std::string> v = g_seenChans;
     auto add = [&](const std::string& s) { if (std::find(v.begin(), v.end(), s) == v.end()) v.push_back(s); };
     for (auto& f : g_fav) if (f.kind == 1) add(f.id);
-    if (g_lang) for (auto k : kKnownEn) add(k);
-    else for (auto k : kKnown) add(k);
+    for (auto k : split(kKnownMore[g_lang], " ")) if (!k.empty()) add(k);
+    if (!g_lang) for (auto k : kKnown) add(k);
+    else if (v.size() < 14) for (auto k : kKnownEn) add(k);
     return v;
 }
 static std::vector<Vid> chanList() {  // en direct d'abord, le reste dans l'ordre
@@ -1085,7 +1108,7 @@ static void drawList() {  // une playlist YouTube
     float y = big ? 24 : 30;
     for (auto& s : l) txt(s, x0, y, big ? 28 : 23, kText, 0, 2), y += big ? 34 : 29;
     if (v.empty()) return stateBox(b->busy || !b->at, e, big ? 688.f : 256.f, 400, 2900, [b] { b->at = 0; });
-    txt(fit((me.channel.empty() ? "" : me.channel + "  ·  ") + std::to_string(v.size()) + (g_lang ? " videos" : " vidéos"), 17, 0, right - 70 - x0), x0, y + 2, 17, kGrey, 0, 0);
+    txt(fit((me.channel.empty() ? "" : me.channel + "  ·  ") + std::to_string(v.size()) + T(" vidéos"), 17, 0, right - 70 - x0), x0, y + 2, 17, kGrey, 0, 0);
     heart(me, right - 52, 32);
     y = big ? 124 : 122;
     auto button = [&](uint32_t id, int ic, const char* s, float x, float w, bool main, std::function<void()> act) {
@@ -1234,8 +1257,8 @@ static void setting(uint32_t id, int ic, const char* name, const std::string& va
     rbox(g_sx, y, g_sw, H, f ? 0x262C37FF : kCard, 16);
     if (f) ring(g_sx, y, g_sw, H, kAccent, 16, 2.5f);
     icon(ic, g_sx + 18, y + m - 14, 28, kGrey);
-    txtMid(name, g_sx + 64, y + m, 20, kText);
     const float r = g_sx + g_sw - 30, w = measure(value, 19, 1);
+    txtFit(name, g_sx + 64, y + m, 20, kText, 0, 1, g_sw - 94 - w - (side ? 40 : 10));
     if (side && f) txtMid("‹", r + 12 - w - 34, y + m - 2, 26, kAccent, 1), txtMid("›", r + 12, y + m - 2, 26, kAccent, 1);
     txtMid(value, r - (side && f ? 4 : 0), y + m, 19, f ? kText : kGrey, 2);
     y += H + (g_big ? 6 : 8);
@@ -1245,8 +1268,9 @@ static void drawSet() {
     else header(T("Réglages"));
     float y = 96;
     if (g_tvOn && !g_remote && g_ecran != Ecran::Oui) setting(6006, IcMove, T("Ajuster l'image sur cette télé"), "", y, nullptr, [] { g_fix = true; });
-    setting(6009, IcGlobe, T("Langue"), g_lang ? "English" : "Français", y, [](int) {
-        g_lang = !g_lang, g_chip = 0, g_dirty = true;
+    setting(6009, IcGlobe, T("Langue"), kLangs[g_lang].name, y, [](int d) {
+        const int at = g_lang == 1 ? 0 : g_lang == 0 ? 1 : g_lang, to = (at + d + kLangCount) % kLangCount;  // l'anglais d'abord
+        g_lang = to == 0 ? 1 : to == 1 ? 0 : to, g_chip = 0, g_latin = false, g_dirty = true;
         g_feeds.clear(), saveSettings();  // les listes sont redemandées dans la nouvelle langue
         return true;
     }, nullptr);
@@ -1278,7 +1302,7 @@ static void drawSet() {
         std::thread([] { ShellExecuteW(nullptr, L"open", L"https://github.com/xolde50-spec/ViceTV/releases/latest", nullptr, nullptr, SW_SHOWNORMAL); }).detach();
         note(T("Page ouverte dans ton navigateur"));
     });
-    txtMid(std::string("ViceTV ") + kVersion + (g_lang ? "  ·  made by xolde" : "  ·  créé par xolde"), g_sx + g_sw / 2, y + (g_big ? 14 : 22), 15, kDim, 1, 0);
+    txtMid(std::string("ViceTV ") + kVersion + "  ·  " + T("créé par xolde"), g_sx + g_sw / 2, y + (g_big ? 14 : 22), 15, kDim, 1, 0);
 }
 static void bottomBar() {
     const bool playing = g_player->state() != PS::Idle;
@@ -1314,11 +1338,29 @@ static void bottomBar() {
         if (f) rbox(x + 14, 936, 100, 70, 0x2B313DFF, 18), ring(x + 14, 936, 100, 70, kAccent, 18, 2.5f);
         const uint32_t c = g_tab == i ? kAccent : f ? kText : kGrey;
         icon(i == 2 && g_tab == 2 ? IcHeartFull : ics[i], x + 49, 942, 30, c);
-        txtMid(names[i], x + 64, 988, 15, c, 1);
+        txtFit(names[i], x + 64, 988, 15, c, 1, 1, 118);
     }
 }
-static const char* const kKeyboards[2][4] = {{"1234567890", "azertyuiop", "qsdfghjklm", "wxcvbn_-'."}, {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm_-."}};
-#define kKeys kKeyboards[g_lang]
+// Le clavier à l'écran. En russe, une touche passe aux lettres latines ; en chinois, japonais et coréen, seulement les latines (YouTube comprend).
+static const std::vector<std::vector<std::string>>& keyRows() {
+    static const char* const all[][4] = {{"1234567890", "azertyuiop", "qsdfghjklm", "wxcvbn_-'."}, {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm_-."}, {"1234567890", "qwertyuiop", "asdfghjklñ", "zxcvbnm_-."},
+                                         {"1234567890ß", "qwertzuiopü", "asdfghjklöä", "yxcvbnm_-."}, {"1234567890", "qwertyuiop", "asdfghjklç", "zxcvbnm_-."}, {"1234567890", "йцукенгшщзхъ", "фывапролджэё", "ячсмитьбю-."},
+                                         {"1234567890", "qwertyuıopğü", "asdfghjklşi", "zxcvbnmöç_-."}};
+    static const int of[kLangCount] = {0, 1, 2, 3, 4, 1, 1, 5, 6, 1, 1, 1};
+    static std::map<int, std::vector<std::vector<std::string>>> known;
+    int k = of[g_lang];
+    if ((g_typeTw && k > 1) || (g_latin && k == 5)) k = 1;  // un nom de chaîne n'a que des lettres simples
+    auto& v = known[k];
+    if (v.empty()) for (const char* row : all[k]) {
+        const std::string r = row;
+        const auto at = letters(r);
+        std::vector<std::string> one;
+        for (size_t i = 0; i + 1 < at.size(); i++) one.push_back(r.substr(at[i], at[i + 1] - at[i]));
+        v.push_back(one);
+    }
+    return v;
+}
+static bool twoAlphabets() { return !g_typeTw && !strcmp(kLangs[g_lang].code, "ru"); }
 static std::vector<std::string> proposals(bool& old) {
     // propositions, ou dernières recherches
     std::vector<std::string> v;
@@ -1359,14 +1401,14 @@ static void drawType() {
     }
     rbox(0, 590, 512, 434, kBar);
     for (int r = 0; r < 4; r++)
-        for (int c = 0; c < 10; c++) {
-            const float x = 11 + c * 49.2f, ky = 606 + r * 76.f;
-            const char ch = kKeys[r][c];
-            const bool f = wd(r == 1 && c == 0 ? 3000 : 3200 + r * 10 + c, x, ky, 45, 66, false, [ch] { if (g_text.size() < 100) g_text += ch, suggestSoon(); });
-            rbox(x, ky, 45, 66, f ? kAccent : kLine, 10);
-            txtMid(std::string(1, ch), x + 22.5f, ky + 32, 24, kWhite, 1);
+        for (int c = 0; c < (int)keyRows()[r].size(); c++) {
+            const float step = 492.f / std::max<size_t>(keyRows()[r].size(), 10), w = step - 4.2f, x = 11 + c * step, ky = 606 + r * 76.f;
+            const std::string ch = keyRows()[r][c];
+            const bool f = wd(r == 1 && c == 0 ? 3000 : 3200 + r * 16 + c, x, ky, w, 66, false, [ch] { if (g_text.size() < 100) g_text += ch, suggestSoon(); });
+            rbox(x, ky, w, 66, f ? kAccent : kLine, 10);
+            txtMid(ch, x + w / 2, ky + 32, 24, kWhite, 1);
         }
-    struct { const char* t; int ic; float x, w; } k[4] = {{T("Retour"), IcDown, 11, 84}, {T("espace"), -1, 99.4f, 193}, {"", IcErase, 296.8f, 88}, {"OK", -1, 388.6f, 110}};
+    struct { const char* t; int ic; float x, w; } k[4] = {{T("Retour"), IcDown, 11, 84}, {T("espace"), -1, 99.4f, twoAlphabets() ? 118.f : 193.f}, {"", IcErase, 296.8f, 88}, {"OK", -1, 388.6f, 110}};
     for (int i = 0; i < 4; i++) {
         const bool f = wd(3300 + i, k[i].x, 912, k[i].w, 70, false, [i] {
             if (i == 0) back();
@@ -1378,7 +1420,11 @@ static void drawType() {
         else rbox(k[i].x, 912, k[i].w, 70, f ? kAccent : kLine, 10);
         if (f && i == 3) ring(k[i].x, 912, k[i].w, 70, kWhite, 10, 3);
         if (k[i].ic >= 0) icon(k[i].ic, k[i].x + k[i].w / 2 - 14, 933, 28, kWhite);
-        else txtMid(k[i].t, k[i].x + k[i].w / 2, 947, i == 3 ? 22 : 18, kWhite, 1);
+        else txtFit(k[i].t, k[i].x + k[i].w / 2, 947, i == 3 ? 22 : 18, kWhite, 1, 1, k[i].w - 12);
+    }
+    if (twoAlphabets()) {
+        const bool f = wd(3310, 221.6f, 912, 71, 70, false, [] { g_latin = !g_latin; });
+        rbox(221.6f, 912, 71, 70, f ? kAccent : kLine, 10), txtMid(g_latin ? "АБВ" : "ABC", 257, 947, 18, kWhite, 1);
     }
 }
 // ---- Avance rapide : la flèche gardée, de plus en plus vite. On ne rouvre la vidéo qu'au moment de lâcher.
@@ -1431,8 +1477,9 @@ static void drawPlay() {
     scrubText(256, 172, 54);
     float y = 336;
     if (live) {
-        rbox(20, y, 86, 27, kRed, 7);
-        txtMid(T("DIRECT"), 63, y + 13.5f, 15, kWhite, 1, 2);
+        const float lw = std::max(86.f, measure(T("DIRECT"), 15, 2) + 24);
+        rbox(20, y, lw, 27, kRed, 7);
+        txtMid(T("DIRECT"), 20 + lw / 2, y + 13.5f, 15, kWhite, 1, 2);
         txtMid(fit(g_cur.meta, 16, 0, 370), 120, y + 13.5f, 16, kGrey, 0, 0);
     } else {
         const double d = g_player->duration(), p = std::clamp(shownPos(), 0.0, std::max(d, 0.0));
@@ -1480,9 +1527,9 @@ static void drawPlay() {
         if (on) fade(x, y, w, 54, kAccent, kAccent2, true, 16);
         else rbox(x, y, w, 54, f ? 0x2B313DFF : kCard, 16);
         if (f) ring(x, y, w, 54, on ? kWhite : kAccent, 16, 2.5f);
-        const float tw = measure(s, 17.5f, 1);
+        const float tw = std::min(measure(s, 17.5f, 1), w - 56);
         icon(ic, x + (w - tw - 34) / 2, y + 15, 24, on ? kWhite : kGrey);
-        txtMid(s, x + (w - tw - 34) / 2 + 34, y + 27, 17.5f, kText);
+        txtFit(s, x + (w - tw - 34) / 2 + 34, y + 27, 17.5f, kText, 0, 1, tw + 1);
     };
     if (g_remote) {
         wideButton(5024, IcPhone, T("Regarder sur le téléphone"), 20, 308, [] { leaveTv(true); });
@@ -1497,9 +1544,9 @@ static void drawPlay() {
         const bool f = wd(5010 + i, x, 648, w, 52, false, [i] { GameTv t; if (i == OnTv && tvNearby(t)) toTv(); else setOut((Out)i); });
         if ((int)g_outTo == i) fade(x, 648, w, 52, kAccent, kAccent2, true, 14);
         if (f) ring(x, 648, w, 52, (int)g_outTo == i ? kWhite : kAccent, 14, 2.5f);
-        const float tw = measure(n[i], 17, 1);
+        const float tw = std::min(measure(n[i], 17, 1), w - 52);
         icon(ics[i], x + (w - tw - 32) / 2, 662, 24, kWhite);
-        txtMid(n[i], x + (w - tw - 32) / 2 + 32, 674, 17, kWhite);
+        txtFit(n[i], x + (w - tw - 32) / 2 + 32, 674, 17, kWhite, 0, 1, tw + 1);
     }
         y = 720;
     if (g_outTo == OnTv) wideButton(5020, IcFull, T("Voir de face"), 20, 231, focusTv), wideButton(5021, IcMove, T("Replacer"), 261, 231, startPlace), y += 66;
@@ -1544,8 +1591,10 @@ static float gridCard(uint32_t id, const Vid& v, float x, float y, std::function
     } else {
         pic(v.thumb, x, y, (int)w, (int)h, 14);
         if (v.live) {
-            rbox(x + 12, y + 12, 74, 26, kRed, 7);
-            txtMid(v.kind ? "LIVE" : T("DIRECT"), x + 49, y + 25, 15, kWhite, 1, 2);
+            const std::string l = v.kind ? "LIVE" : T("DIRECT");
+            const float lw = std::max(74.f, measure(l, 15, 2) + 20);
+            rbox(x + 12, y + 12, lw, 26, kRed, 7);
+            txtMid(l, x + 12 + lw / 2, y + 25, 15, kWhite, 1, 2);
         } else if (!v.len.empty()) badge(v.len, x + w - 10, y + h - (resumeAt(v) > 0 ? 16 : 10), 0x000000C8);
         if (v.kind == 5) rbox(x + w / 2 - 34, y + h / 2 - 34, 68, 68, 0x000000A0, 34), icon(IcPlay, x + w / 2 - 20, y + h / 2 - 20, 40, kWhite);
         progress(v, x, y + h - 9, w);
@@ -1573,19 +1622,19 @@ static void rail() {
         if (f || on) rbox(10, y, 84, 82, f ? 0x2B313DFF : 0x1D212AFF, 18);
         if (f) ring(10, y, 84, 82, kAccent, 18, 3);
         icon(on && i == 2 ? IcHeartFull : ics[i], 35, y + 14, 34, on ? kAccent : f ? kText : kGrey);
-        txtMid(names[i], 52, y + 63, 14.5f, on ? kAccent : f ? kText : kGrey, 1);
+        txtFit(names[i], 52, y + 63, 14.5f, on ? kAccent : f ? kText : kGrey, 1, 1, 80);
     }
     if (playingNow()) {
         const bool q = wd(1302, 10, 524, 84, 82, false, [] { stopAll(), g_fid = 0, note(T("Vidéo arrêtée"), 1800); });
         rbox(10, 524, 84, 82, q ? 0x2B313DFF : kCard, 18);
         if (q) ring(10, 524, 84, 82, kAccent, 18, 3);
         icon(IcClose, 37, 538, 30, q ? kText : kGrey);
-        txtMid(T("Quitter"), 52, 587, 14.5f, q ? kText : kGrey, 1);
+        txtFit(T("Quitter"), 52, 587, 14.5f, q ? kText : kGrey, 1, 1, 80);
         const bool f = wd(1300, 10, 616, 84, 82, false, [] { go(Play, 5000); });
         fade(10, 616, 84, 82, kAccent, kAccent2, false, 18);
         if (f) ring(6, 612, 92, 90, kWhite, 22, 3);
         icon(IcPlay, 35, 630, 34, kWhite);
-        txtMid(T("Lecture"), 52, 679, 14.5f, kWhite, 1);
+        txtFit(T("Lecture"), 52, 679, 14.5f, kWhite, 1, 1, 80);
         rbox(74, 611, 24, 24, kWhite, 12), txtMid("Y", 86, 623, 14, kAccent, 1, 2);
     }
 }
@@ -1596,7 +1645,7 @@ static void bigPill(uint32_t id, const std::string& s, uint32_t c, bool erase, b
     icon(IcSearch, 156, 39, 26, kGrey);
     txtMid(fit(s, 21, 1, 440), 196, 52, 21, c);
     if (erase) icon(IcClose, 652, 41, 22, kGrey);
-    txtMid(g_set.keyName + T(" : rendre la main     Garder appuyée : tout arrêter"), 1240, 52, 16, kDim, 2, 0);
+    txtFit(g_set.keyName + T(" : rendre la main     Garder appuyée : tout arrêter"), 1240, 52, 16, kDim, 2, 0, 520);
 }
 static void bigTabs() {
     rail();
@@ -1647,14 +1696,14 @@ static void bigType() {
         txtMid(fit(w, 20, 1, 310), 908, y + 31, 20, kText);
     }
     for (int r = 0; r < 4; r++)
-        for (int c = 0; c < 10; c++) {
-            const float x = 136 + c * 69.f, y = 130 + r * 96.f;
-            const char ch = kKeys[r][c];
-            const bool f = wd(r == 1 && c == 0 ? 3000 : 3200 + r * 10 + c, x, y, 62, 86, false, [ch] { if (g_text.size() < 100) g_text += ch, suggestSoon(); });
-            rbox(x, y, 62, 86, f ? kAccent : kLine, 13);
-            txtMid(std::string(1, ch), x + 31, y + 42, 32, kWhite, 1);
+        for (int c = 0; c < (int)keyRows()[r].size(); c++) {
+            const float step = 690.f / std::max<size_t>(keyRows()[r].size(), 10), w = step - 7, x = 136 + c * step, y = 130 + r * 96.f;
+            const std::string ch = keyRows()[r][c];
+            const bool f = wd(r == 1 && c == 0 ? 3000 : 3200 + r * 16 + c, x, y, w, 86, false, [ch] { if (g_text.size() < 100) g_text += ch, suggestSoon(); });
+            rbox(x, y, w, 86, f ? kAccent : kLine, 13);
+            txtMid(ch, x + w / 2, y + 42, 32, kWhite, 1);
         }
-    struct { const char* t; int ic; float x, w; } k[4] = {{"", IcDown, 136, 131}, {T("espace"), -1, 274, 269}, {"", IcErase, 550, 131}, {"OK", -1, 688, 131}};
+    struct { const char* t; int ic; float x, w; } k[4] = {{"", IcDown, 136, 131}, {T("espace"), -1, 274, twoAlphabets() ? 160.f : 269.f}, {"", IcErase, 550, 131}, {"OK", -1, 688, 131}};
     for (int i = 0; i < 4; i++) {
         const bool f = wd(3300 + i, k[i].x, 514, k[i].w, 86, false, [i] {
             if (i == 0) back();
@@ -1666,7 +1715,11 @@ static void bigType() {
         else rbox(k[i].x, 514, k[i].w, 86, f ? kAccent : kLine, 13);
         if (f && i == 3) ring(k[i].x, 514, k[i].w, 86, kWhite, 13, 4);
         if (k[i].ic >= 0) icon(k[i].ic, k[i].x + k[i].w / 2 - 18, 539, 36, kWhite);
-        else txtMid(k[i].t, k[i].x + k[i].w / 2, 556, i == 3 ? 28 : 22, kWhite, 1);
+        else txtFit(k[i].t, k[i].x + k[i].w / 2, 556, i == 3 ? 28 : 22, kWhite, 1, 1, k[i].w - 16);
+    }
+    if (twoAlphabets()) {
+        const bool f = wd(3310, 441, 514, 102, 86, false, [] { g_latin = !g_latin; });
+        rbox(441, 514, 102, 86, f ? kAccent : kLine, 13), txtMid(g_latin ? "АБВ" : "ABC", 492, 556, 24, kWhite, 1);
     }
 }
 static bool running() { const PS st = g_player->state(); return st == PS::Playing || st == PS::Buffering || st == PS::Resolving; }
@@ -1674,7 +1727,7 @@ static void say(const std::string& s) { if (g_on) note(s, 1800); else showNotifi
 static void pauseFlip() {
     if (g_player->state() != PS::Playing) return;
     g_player->setPaused(!g_player->paused()), g_ctlAt = GetTickCount64(), g_dirty = true;
-    say(g_player->paused() ? "Pause" : T("Lecture"));
+    say(g_player->paused() ? T("Pause") : T("Lecture"));
 }
 static bool controlsUp() {  // les boutons du lecteur s'effacent tout seuls
     return g_player->state() != PS::Playing || g_player->paused() || GetTickCount64() - g_ctlAt < 4500 || g_scrub >= 0;
@@ -1697,8 +1750,9 @@ static void bigPlay() {
     txtMid(fit(t.empty() || g_cur.kind == 1 ? g_cur.title : t, 28, 1, 1080), 124, 52, 28, kWhite);
     txtMid(fit((g_cur.channel.empty() ? g_player->channel() : g_cur.channel) + (g_cur.meta.empty() ? "" : "   ·   " + g_cur.meta), 19, 0, 1080), 124, 84, 19, 0xD5D9E2FF, 0, 0);
     if (live) {
-        rbox(40, 556, 96, 32, kRed, 8);
-        txtMid(T("DIRECT"), 88, 572, 17, kWhite, 1, 2);
+        const float lw = std::max(96.f, measure(T("DIRECT"), 17, 2) + 28);
+        rbox(40, 556, lw, 32, kRed, 8);
+        txtMid(T("DIRECT"), 40 + lw / 2, 572, 17, kWhite, 1, 2);
     } else {
         const double d = g_player->duration(), p = std::clamp(shownPos(), 0.0, std::max(d, 0.0));
         const float k = d > 0 ? (float)(p / d) : 0;
@@ -2140,7 +2194,7 @@ static int hintLayer() {
     rbox(28, 936, 456, 66, 0x0E1015F2, 33);
     logo(37, 945, 48);
     txtMid("ViceTV", 98, 969, 25, kWhite, 0, 2);
-    txtMid((g_lang ? "Y  or  " : "Y  ou  ") + g_set.keyName, 462, 969, 20, kGrey, 2);
+    txtMid(std::string("Y  ") + T("ou") + "  " + g_set.keyName, 462, 969, 20, kGrey, 2);
     layerEnd();
     return l;
 }
@@ -2505,42 +2559,14 @@ static void chainTick(PS st, ULONGLONG now) {
     tvLog("enchaînement : %s", q[at].id.c_str());
     playFrom(q, at, g_page != Play);
 }
-// La radio : le titre s'affiche quand il change, et celle de la voiture se tait.
-static void radioTick(PS st, ULONGLONG now) {
+// La radio : le titre s'affiche quand il change.
+static void radioTick(PS st) {
     static std::string told;
-    static Vehicle car;
-    static uint32_t was = 0;   // la station que la voiture jouait avant nous
-    static bool hushed = false;
-    static ULONGLONG until = 0, at = 0;
-    static int tries = 0;
-    constexpr uint32_t kOff = 0x077E9145;  // joaat("OFF")
-    auto station = [] { return vh::invoke<uint32_t>(0x0329D4DB2FC4C2D5ull); };
-    auto tune = [](Vehicle v, uint32_t s) { return vh::invoke<BOOL>(0xBB4785FF35F169D8ull, v, s, TRUE, FALSE); };
-    const bool on = g_outTo == Radio && st != PS::Idle;
-    if (on && st == PS::Playing && told != g_cur.id) {
-        told = g_cur.id;
-        const std::string t = g_player->title();
-        if (!g_on) showNotification((T("ViceTV, radio : ") + (t.empty() || g_cur.kind == 1 ? (g_cur.kind == 1 && !g_cur.channel.empty() ? g_cur.channel : g_cur.title) : t)).c_str());
-    }
-    if (!on) told.clear();
-    if ((!on && !car.valid()) || now - at < 250) return;
-    at = now;
-    const Ped me = PLAYER::PLAYER_PED_ID();
-    const Vehicle v = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : Vehicle{};
-    if (!on) {  // fini : la voiture retrouve sa station, si c'est bien nous qui l'avions coupée
-        if (v == car && hushed && station() == kOff) tune(car, was), tvLog("radio de la voiture : rendue");
-        car = Vehicle{}, hushed = false;
-        return;
-    }
-    if (!(v == car)) car = v, was = 0, hushed = false, until = now + 8000, tries = 0;
-    // seulement à l'entrée : une station choisie ensuite par le joueur reste
-    if (!car.valid() || st != PS::Playing || now > until || tries > 5) return;
-    const uint32_t s = station();
-    if (was && s == kOff) hushed = true;
-    if (!s || s == kOff) return;
-    was = s, tries++;
-    const BOOL ok = tune(car, kOff);
-    tvLog("radio de la voiture : station %08X coupée -> %d", s, ok);
+    if (g_outTo != Radio || st == PS::Idle) return told.clear();
+    if (st != PS::Playing || told == g_cur.id) return;
+    told = g_cur.id;
+    const std::string t = g_player->title();
+    if (!g_on) showNotification((T("ViceTV, radio : ") + (t.empty() || g_cur.kind == 1 ? (g_cur.kind == 1 && !g_cur.channel.empty() ? g_cur.channel : g_cur.title) : t)).c_str());
 }
 static void tick() {
     static ULONGLONG draw = 0, phoneSince = 0, phoneSeen = 0;
@@ -2579,7 +2605,7 @@ static void tick() {
     hush();
     phoneTick();
     heldTick(g_player->state(), now), chainTick(g_player->state(), now), qualityTick(g_player->state(), now), tellVersion();
-    g_player->soundOnly(g_outTo == Radio), radioTick(g_player->state(), now);
+    g_player->soundOnly(g_outTo == Radio), radioTick(g_player->state());
     gameTv();
     const bool wasUp = g_phoneUp;
     g_phoneUp = phoneScreenOpen();
@@ -2754,7 +2780,8 @@ static void scriptMain() {
         ecranSource(ahead, shown), viewSource(ahead, shown);
     }
     checkVersion();
-    tvLog("ViceTV %s (%s), créé par xolde, prêt : %s ouvre l'appli, %dp, %d favoris, %d télés", kVersion, g_lang ? "anglais" : "français", g_set.keyName.c_str(), g_set.quality, (int)g_fav.size(), (int)g_tvs.size());
+    DeleteFileW((g_paths.dir + L"\\ffmpeg.log").c_str());  // laissé par une ancienne version
+    tvLog("ViceTV %s (%s), créé par xolde, prêt : %s ouvre l'appli, %dp, %d favoris, %d télés", kVersion, kLangs[g_lang].code, g_set.keyName.c_str(), g_set.quality, (int)g_fav.size(), (int)g_tvs.size());
     for (;;) {
         g_beat = GetTickCount64();
         tick();
