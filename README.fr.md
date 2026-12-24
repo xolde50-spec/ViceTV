@@ -25,6 +25,11 @@ Mod créé par **xolde**. Mode histoire uniquement.
 
 <img src="images/reglages.png" alt="La page Réglages de ViceTV sur le téléphone" width="260">
 
+## Les nouveautés de la 3.1
+
+- Corrigé : la lumière de certaines télés ne change plus toute seule pendant une vidéo
+- Le programme du jeu ne peut plus modifier l'éclairage de la télé que tu utilises ; il revient quand tu la quittes
+
 ## Les nouveautés de la 3.0
 
 - Version anglaise : choisis ta langue à l'installation ou dans les Réglages
@@ -70,13 +75,13 @@ Devant une télé du jeu, appuie sur **F5** pour y mettre ViceTV. Avec le mod Ho
 Windows ou ton antivirus peuvent afficher un avertissement : les fichiers ne sont pas signés, et un mod s'ajoute au jeu pendant qu'il tourne. Pour vérifier que ton zip est le bon, compare son empreinte :
 
 ```powershell
-Get-FileHash "ViceTV-3.0-par-xolde.zip"
+Get-FileHash "ViceTV-3.1-par-xolde.zip"
 ```
 
 | Fichier | SHA-256 |
 |---|---|
-| ViceTV-3.0-par-xolde.zip | `12bd8b5bbf9536a3583ce6f70d310f47fb161c5d9430a0bd4c3b9ca23776305f` |
-| ViceTV.asi | `97c3ac010f9b127aa66cef34c3a91350ef335bd5924fb5b975eb5552ee390701` |
+| ViceTV-3.1-par-xolde.zip | `e29c6f6cb42352c4c195b66ec4354bf9a8d487a8edcfe93ebe724200b014803a` |
+| ViceTV.asi | `3b0ae3f6eaa0a8cd2d0519725a0bc677bf8614acf8ca18bc8319aea72fe9ce64` |
 
 ## Bon à savoir
 

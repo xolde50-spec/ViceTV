@@ -19,9 +19,19 @@ bool g_good = false;                 // déjà contrôlée une fois
 int g_id = -1;                      // la surface, pour le jeu
 std::atomic<ID3D12Resource*> g_rt{nullptr};
 std::atomic<bool> g_look{false}, g_on{false}, g_dead{false};
-std::atomic<uint32_t> g_layout{~0u}, g_sync{0x1200}, g_access{0x880}, g_state{~0u};
+std::atomic<uint32_t> g_layout{~0u}, g_state{~0u};  // dernier état vu, pour le journal
+// L'état où le jeu lit la surface. Il prépare ses ordres sur plusieurs fils : « à peindre » peut être vu après « à lire »
+// alors qu'il passe avant. On ne retient donc que les états de lecture ; laissée « à peindre », l'image changeait de lumière.
+std::atomic<uint32_t> g_readLayout{~0u}, g_readState{~0u};
+bool readable(D3D12_BARRIER_LAYOUT l) {
+    switch (l) {
+        case D3D12_BARRIER_LAYOUT_COMMON: case D3D12_BARRIER_LAYOUT_GENERIC_READ: case D3D12_BARRIER_LAYOUT_SHADER_RESOURCE:
+        case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON: case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ: case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE: return true;
+        default: return false;
+    }
+}
 std::atomic<int> g_barriers{0}, g_copies{0};
-std::atomic<uint32_t> g_fmt{0}, g_mips{0}, g_view{0};
+std::atomic<uint32_t> g_fmt{0}, g_mips{0}, g_view{0}, g_views{0};  // VIEWS : les façons de la lire déjà vues
 std::atomic<bool> g_linear{false};  // surface sans courbe de couleur : c'est à nous de la faire
 Ecran g_verdict = Ecran::Non;
 
@@ -39,12 +49,16 @@ void seen(ID3D12Resource* r) {
     const D3D12_RESOURCE_DESC d = r->GetDesc();
     if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.Width != kW || d.Height != kH) return;
     r->AddRef();
-    g_layout = ~0u, g_state = ~0u, g_fmt = d.Format, g_mips = d.MipLevels;
+    g_layout = ~0u, g_state = ~0u, g_readLayout = ~0u, g_readState = ~0u, g_view = 0, g_views = 0, g_fmt = d.Format, g_mips = d.MipLevels;
     if (ID3D12Resource* old = g_rt.exchange(r)) old->Release();
 }
 void STDMETHODCALLTYPE hkSrv(ID3D12Device* d, ID3D12Resource* r, const D3D12_SHADER_RESOURCE_VIEW_DESC* v, D3D12_CPU_DESCRIPTOR_HANDLE h) {
     seen(r);
-    if (r && r == g_rt) g_view = v ? (uint32_t)v->Format : g_fmt.load(), g_linear = g_view == DXGI_FORMAT_R8G8B8A8_UNORM;
+    if (r && r == g_rt) {
+        const uint32_t f = v && v->Format ? (uint32_t)v->Format : g_fmt.load();
+        g_views |= f == DXGI_FORMAT_R8G8B8A8_UNORM ? 1 : f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? 2 : 4;
+        if (!g_view) g_view = f, g_linear = f == DXGI_FORMAT_R8G8B8A8_UNORM;  // la première décide : changer en route ferait sauter la lumière
+    }
     g_srv(d, r, v, h);
 }
 void STDMETHODCALLTYPE hkRtv(ID3D12Device* d, ID3D12Resource* r, const D3D12_RENDER_TARGET_VIEW_DESC* v, D3D12_CPU_DESCRIPTOR_HANDLE h) { seen(r), g_rtv(d, r, v, h); }
@@ -53,12 +67,19 @@ void STDMETHODCALLTYPE hkBar7(ID3D12GraphicsCommandList7* l, UINT32 n, const D3D
         for (UINT32 i = 0; i < n; i++)
             if (g[i].Type == D3D12_BARRIER_TYPE_TEXTURE)
                 for (UINT32 j = 0; j < g[i].NumBarriers; j++)
-                    if (const D3D12_TEXTURE_BARRIER& t = g[i].pTextureBarriers[j]; t.pResource == rt) g_layout = t.LayoutAfter, g_sync = t.SyncAfter, g_access = t.AccessAfter, g_barriers++;
+                    if (const D3D12_TEXTURE_BARRIER& t = g[i].pTextureBarriers[j]; t.pResource == rt) {
+                        g_layout = t.LayoutAfter, g_barriers++;
+                        if (readable(t.LayoutAfter)) g_readLayout = t.LayoutAfter;
+                    }
     g_bar7(l, n, g);
 }
 void STDMETHODCALLTYPE hkBar(ID3D12GraphicsCommandList* l, UINT n, const D3D12_RESOURCE_BARRIER* b) {
     if (ID3D12Resource* rt = g_rt.load(std::memory_order_relaxed))
-        for (UINT i = 0; i < n; i++) if (b[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && b[i].Transition.pResource == rt) g_state = b[i].Transition.StateAfter, g_barriers++;
+        for (UINT i = 0; i < n; i++) if (b[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && b[i].Transition.pResource == rt) {
+            const uint32_t s = b[i].Transition.StateAfter;
+            g_state = s, g_barriers++;
+            if (!(s & (D3D12_RESOURCE_STATE_RENDER_TARGET | D3D12_RESOURCE_STATE_UNORDERED_ACCESS | D3D12_RESOURCE_STATE_COPY_DEST))) g_readState = s;
+        }
     g_bar(l, n, b);
 }
 template <class F> bool slot(void* object, int n, F mine, F& was) {
@@ -448,11 +469,17 @@ void ecranImage(FrameP v, FrameP u) {
     if (!g_splash) want();
 }
 Ecran ecranTick(const float* clip, float aspect, bool phone, const std::function<bool(float, float)>& clear) {
+    static int barriers = 0, told = 0;
+    static uint32_t views = 0;
+    if (g_verdict == Ecran::Oui && told < 12 && (views != g_views || barriers != g_barriers)) {  // le jeu a retouché notre surface pendant qu'elle sert
+        told++, views = g_views, barriers = g_barriers;
+        tvLog("écran : le jeu a retouché la surface : %d changements, dernier %X, lue en %X, vues %X, première vue %u", barriers, g_layout.load() != ~0u ? g_layout.load() : g_state.load(), g_readLayout.load() != ~0u ? g_readLayout.load() : g_readState.load(), views, g_view.load());
+    }
     if (g_verdict != Ecran::Essai) return g_verdict;
     const ULONGLONG now = GetTickCount64();
     auto end = [&](bool ok, const char* why, bool more = true) {  // MORE : une autre façon peut réussir
-        tvLog("écran : façon %d, %s (%s). surface %s, format %u, vue %u, %u niveaux, %d changements d'état du jeu, dernier %X, %d copies", g_way, ok ? "l'image est bien dans la télé" : "l'image n'y est pas", why, g_rt.load() ? "trouvée" : "jamais vue",
-              g_fmt.load(), g_view.load(), g_mips.load(), g_barriers.load(), g_layout.load() != ~0u ? g_layout.load() : g_state.load(), g_copies.load());
+        tvLog("écran : façon %d, %s (%s). surface %s, format %u, vue %u, %u niveaux, %d changements d'état du jeu, dernier %X, lue en %X, vues %X, %d copies", g_way, ok ? "l'image est bien dans la télé" : "l'image n'y est pas", why, g_rt.load() ? "trouvée" : "jamais vue",
+              g_fmt.load(), g_view.load(), g_mips.load(), g_barriers.load(), g_layout.load() != ~0u ? g_layout.load() : g_state.load(), g_readLayout.load() != ~0u ? g_readLayout.load() : g_readState.load(), g_views.load(), g_copies.load());
         const bool before = g_known.count(knownKey()) && g_known[knownKey()] == g_way;
         if (!ok && !g_fresh && g_good && before) {  // elle marchait avant : le jeu l'a peut-être reprise, on en refait une
             g_fresh = true, g_id = -1, g_phase = -1, g_round = 0, g_openAt = g_phaseAt = now, g_probe.ask = 0, g_copies = 0;
@@ -610,9 +637,14 @@ void ecranPresent(const VhPresent* in) {
             D3D12_TEXTURE_COPY_LOCATION dst{rt, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}}, src{g_up[g_upAt], D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {}};
             dst.SubresourceIndex = 0, src.PlacedFootprint = g_fp;
             if (seven) {
-                const uint32_t lay = g_layout == ~0u ? (uint32_t)D3D12_BARRIER_LAYOUT_GENERIC_READ : g_layout.load();
+                const auto lay = g_readLayout == ~0u ? D3D12_BARRIER_LAYOUT_GENERIC_READ : (D3D12_BARRIER_LAYOUT)g_readLayout.load();
+                static ID3D12Resource* mine = nullptr;  // celle qu'on a rangée nous-mêmes, et combien de fois le jeu y avait touché
+                static int touched = 0;
+                static D3D12_BARRIER_LAYOUT kept = lay;
+                const bool same = mine == rt && touched == g_barriers;
                 D3D12_TEXTURE_BARRIER t{};
-                t.SyncBefore = D3D12_BARRIER_SYNC_NONE, t.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS, t.LayoutBefore = D3D12_BARRIER_LAYOUT_UNDEFINED, t.Flags = D3D12_TEXTURE_BARRIER_FLAG_DISCARD;  // tout est réécrit
+                if (same) t.SyncBefore = D3D12_BARRIER_SYNC_ALL, t.AccessBefore = D3D12_BARRIER_ACCESS_SHADER_RESOURCE, t.LayoutBefore = kept;  // attendre que le jeu ait fini de la lire
+                else t.SyncBefore = D3D12_BARRIER_SYNC_NONE, t.AccessBefore = D3D12_BARRIER_ACCESS_NO_ACCESS, t.LayoutBefore = D3D12_BARRIER_LAYOUT_UNDEFINED, t.Flags = D3D12_TEXTURE_BARRIER_FLAG_DISCARD;  // tout est réécrit
                 t.SyncAfter = D3D12_BARRIER_SYNC_COPY, t.AccessAfter = D3D12_BARRIER_ACCESS_COPY_DEST, t.LayoutAfter = D3D12_BARRIER_LAYOUT_COPY_DEST;
                 t.pResource = rt, t.Subresources.IndexOrFirstMipLevel = 0xFFFFFFFF;
                 D3D12_BARRIER_GROUP g{};
@@ -620,11 +652,12 @@ void ecranPresent(const VhPresent* in) {
                 g_bar7(l7, 1, &g);
                 cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
                 t.SyncBefore = D3D12_BARRIER_SYNC_COPY, t.AccessBefore = D3D12_BARRIER_ACCESS_COPY_DEST, t.LayoutBefore = D3D12_BARRIER_LAYOUT_COPY_DEST, t.Flags = D3D12_TEXTURE_BARRIER_FLAG_NONE;
-                t.SyncAfter = (D3D12_BARRIER_SYNC)g_sync.load(), t.AccessAfter = (D3D12_BARRIER_ACCESS)g_access.load(), t.LayoutAfter = (D3D12_BARRIER_LAYOUT)lay;
+                t.SyncAfter = D3D12_BARRIER_SYNC_ALL, t.AccessAfter = D3D12_BARRIER_ACCESS_SHADER_RESOURCE, t.LayoutAfter = lay;
                 g_bar7(l7, 1, &g);
+                mine = rt, touched = g_barriers, kept = lay;
             } else {
                 D3D12_RESOURCE_BARRIER b{};
-                b.Transition = {rt, 0, g_state == ~0u ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : (D3D12_RESOURCE_STATES)g_state.load(), D3D12_RESOURCE_STATE_COPY_DEST};
+                b.Transition = {rt, 0, g_readState == ~0u ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : (D3D12_RESOURCE_STATES)g_readState.load(), D3D12_RESOURCE_STATE_COPY_DEST};
                 g_bar(cl, 1, &b);
                 cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
                 std::swap(b.Transition.StateBefore, b.Transition.StateAfter);

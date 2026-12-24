@@ -81,6 +81,10 @@ struct { uint64_t a = 0, b = 0; Kind kind = ByEntity; ULONGLONG at = 0; } g_rt; 
 std::atomic<DWORD> g_mine{0};        // notre propre appel est en cours sur ce fil
 std::atomic<uint64_t> g_holdA{0}, g_holdB{0};  // la télé que ViceTV occupe : les vidéos du jeu n'y vont plus
 std::atomic<int> g_holdMovie{-1};              // celle qui y serait sans nous
+// Le jeu relie aussi son programme à la télé (ATTACH), à chaque nouveau plan : la lumière de l'écran suit alors ce programme
+// caché, par paliers (vu sur une vidéo de xolde). Pendant qu'on occupe la télé, on retient ces liens au lieu de les faire.
+std::atomic<int> g_holdEnt{-1}, g_holdRt{-1}, g_heldBack{0};
+std::atomic<uint32_t> g_holdHash{0};
 DWORD g_scriptThread = 0;
 Handler g_orig[Count] = {};
 
@@ -259,6 +263,12 @@ template <int N> void hook(Ctx* c) {
     if (N == UpdEnt && argc >= 4 && g_holdA && a[0] == g_holdA && a[1] == g_holdB && g_mine != GetCurrentThreadId()) {
         g_holdMovie = (int32_t)a[3];  // écran occupé : on note, sans rien changer dessus
         if (c->ret) c->ret[0] = 1;
+        return heard(N, a, argc, c->ret);
+    }
+    if ((N == AttachEnt || N == AttachRt) && argc >= 3 && g_holdA && a[1] == g_holdA && a[2] == g_holdB && g_mine != GetCurrentThreadId()) {
+        if (N == AttachEnt) g_holdEnt = (int32_t)a[0];
+        else g_holdRt = (int32_t)a[0], g_holdHash = argc >= 4 ? (uint32_t)a[3] : 0x05D79562u;
+        g_heldBack++;
         return heard(N, a, argc, c->ret);
     }
     g_orig[N](c);
@@ -453,7 +463,7 @@ void tvWatchHold(const GameTv* tv) {
     static Entity held;
     if (tv && tv->hasEntity) {
         held = tv->entity;
-        g_holdMovie = tv->movie;
+        g_holdMovie = tv->movie, g_holdEnt = -1, g_holdRt = -1, g_heldBack = 0;
         g_holdA = held.a, g_holdB = held.b;
         put(held, -1);
         return;
@@ -461,13 +471,19 @@ void tvWatchHold(const GameTv* tv) {
     if (!g_holdA) return;
     g_holdA = 0, g_holdB = 0;
     if (!ENTITY::DOES_ENTITY_EXIST(held)) return;
-    const int id = g_holdMovie;
-    bool alive = false;
-    {
+    auto living = [](int id) {
         Hold l;
-        alive = id >= 0 && id < kMovies && g_mov[id].alive;
+        return id >= 0 && id < kMovies && g_mov[id].alive;
+    };
+    const int id = g_holdMovie, ent = g_holdEnt, rt = g_holdRt;
+    if (g_heldBack) tvLog("télé rendue au jeu : %d liens retenus pendant ViceTV", (int)g_heldBack);
+    {  // les liens retenus, refaits dans l'ordre du jeu
+        g_mine = GetCurrentThreadId();
+        if (living(ent)) vh::invoke<void>(kNat[AttachEnt].id, ent, held);
+        if (living(rt)) vh::invoke<void>(kNat[AttachRt].id, rt, held, (uint32_t)g_holdHash);
+        g_mine = 0;
     }
-    put(held, alive ? id : -1);
+    put(held, living(id) ? id : -1);
 }
 
 struct Mine { Mine() { g_mine = GetCurrentThreadId(); } ~Mine() { g_mine = 0; } };  // nos appels ne comptent pas comme ceux du jeu

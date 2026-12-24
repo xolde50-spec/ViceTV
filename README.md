@@ -25,6 +25,11 @@ Mod made by **xolde**. Story mode only.
 
 <img src="images/settings.png" alt="The ViceTV settings page on the phone" width="260">
 
+## New in 3.1
+
+- Fixed: the brightness of some TVs no longer jumps while you watch
+- The game's own programme can no longer change the light of the TV you are using; it comes back when you leave
+
 ## New in 3.0
 
 - English version: choose your language in the installer or in the Settings
@@ -70,13 +75,13 @@ In front of a TV in the game, press **F5** to put ViceTV on it. With the Homeste
 Windows or your antivirus may show a warning: the files are not signed, and a mod attaches to the game while it runs. To check that you have the right zip, compare its fingerprint:
 
 ```powershell
-Get-FileHash "ViceTV-3.0-par-xolde.zip"
+Get-FileHash "ViceTV-3.1-par-xolde.zip"
 ```
 
 | File | SHA-256 |
 |---|---|
-| ViceTV-3.0-par-xolde.zip | `12bd8b5bbf9536a3583ce6f70d310f47fb161c5d9430a0bd4c3b9ca23776305f` |
-| ViceTV.asi | `97c3ac010f9b127aa66cef34c3a91350ef335bd5924fb5b975eb5552ee390701` |
+| ViceTV-3.1-par-xolde.zip | `e29c6f6cb42352c4c195b66ec4354bf9a8d487a8edcfe93ebe724200b014803a` |
+| ViceTV.asi | `3b0ae3f6eaa0a8cd2d0519725a0bc677bf8614acf8ca18bc8319aea72fe9ce64` |
 
 ## Good to know
 
