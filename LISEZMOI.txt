@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.3
+  ViceTV 3.4
   YouTube et Twitch directement dans GTA VI
   Mod créé par xolde
 ==============================================================
@@ -98,9 +98,15 @@ Pendant une vidéo
    LB + RB gardées 1 seconde ........ quitter la vidéo
 
 En cherchant une autre vidéo dans l'appli
-   La vidéo en cours reste dans la barre du bas. Y ou F y retourne, Y
-   gardée ou Espace la met en pause, X ou Suppr la quitte.
+   La vidéo en cours reste dans la barre du bas. B gardé, ou F, y
+   retourne. Espace la met en pause, X ou Suppr la quitte.
+   Rouvrir ViceTV depuis le téléphone y ramène aussi.
    Dans l'onglet Favoris, X et Suppr retirent le favori choisi.
+
+En voiture
+   Y sert uniquement à descendre, même avec l'appli ouverte. À pied, Y
+   revient aussi à la vidéo, la met en pause s'il est gardé, et met en
+   plein écran dans le lecteur.
 
 Regarder sur une télé du jeu
    Mets-toi devant une télé et appuie sur F5.

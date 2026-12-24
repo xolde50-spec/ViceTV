@@ -21,7 +21,7 @@
 HMODULE g_mod;
 static Player* g_player;  // jamais détruit : ses fils peuvent finir après nous
 
-constexpr const char* kVersion = "3.3";
+constexpr const char* kVersion = "3.4";
 
 // ---- Réglages et fichiers
 struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; bool langSet = false, chain = true; std::string keyName = "F5"; } g_set;
@@ -54,7 +54,7 @@ static std::string trim(std::string s) {
     return s.substr(i);
 }
 static void writeAll(const std::wstring& p, const std::string& s) {
-    if (FILE* f = _wfopen(p.c_str(), L"wb")) fwrite(s.data(), 1, s.size(), f), fclose(f);
+    diskRun([p, s] { if (FILE* f = _wfopen(p.c_str(), L"wb")) fwrite(s.data(), 1, s.size(), f), fclose(f); });
 }
 static bool setKey(const std::string& v) {
     int k = 0;
@@ -466,6 +466,7 @@ static ULONGLONG g_noteEnd = 0, g_openedAt = 0, g_pausedSince = 0;
 static int g_vtex = -1;            // la vidéo sur le téléphone
 static uint64_t g_vserial = 0;
 static bool g_phoneUp = false;
+static std::atomic<bool> g_ready{false};  // ce qui s'installe à côté du jeu est en place
 struct Suggest { std::mutex mx; std::vector<std::string> v; std::string of; std::atomic<int> gen{0}; };
 static Suggest* g_sug;
 static bool g_dirty = true, g_favKey = false;
@@ -903,7 +904,9 @@ static void stateBox(bool wait, const std::string& err, float cx, float cy, uint
     txtMid(T("Réessayer"), cx, cy + 43, 18, kWhite, 1);
 }
 static float gridCard(uint32_t id, const Vid& v, float x, float y, std::function<void()> act);
-static void list(const std::vector<Vid>& v, uint32_t base, std::function<void(size_t)> act) {
+static void list(const std::vector<Vid>& v, uint32_t base, std::function<void(size_t)> todo) {
+    const auto one = std::make_shared<const std::function<void(size_t)>>(std::move(todo));  // une seule pour toutes les lignes : elle porte souvent la liste entière
+    const auto act = [one](size_t i) { (*one)(i); };
     clipView(true);
     if (g_big) {
         const float y = g_viewTop + 12 - g_scroll;
@@ -1134,7 +1137,8 @@ static void drawList() {  // une playlist YouTube
     if (big) return list(v, 2000, [v](size_t i) { playFrom(v, i); });
     clipView(true);
     float ly = g_viewTop + 6 - g_scroll;
-    for (size_t i = 0; i < v.size(); i++) ly += small(2000 + (uint32_t)i, v[i], ly, [v, i] { playFrom(v, i); });
+    const auto all = std::make_shared<const std::vector<Vid>>(v);  // partagée : la recopier pour chaque ligne prenait 4 ms par dessin
+    for (size_t i = 0; i < v.size(); i++) ly += small(2000 + (uint32_t)i, v[i], ly, [all, i] { playFrom(*all, i); });
     clipView(false);
     ahead(v, g_fid - 2000);
 }
@@ -1318,8 +1322,8 @@ static void bottomBar() {
         const std::string t = g_player->title();
         txtMid(fit(t.empty() ? g_cur.title : t, 17, 1, 366 - x), x, y + 22, 17, kText);
         const PS st = g_player->state();
-        rbox(x, y + 36, 19, 19, kAccent, 9.5f), txtMid("Y", x + 9.5f, y + 45.5f, 12.5f, kWhite, 1, 2);
-        txtMid(fit(std::string(T("Revenir")) + "  ·  " + std::string(st == PS::Resolving || st == PS::Buffering ? T("Chargement…") : st == PS::Error ? T("Erreur") : g_player->paused() ? T("En pause") : g_outTo == OnTv || g_outTo == OnGame ? T("Sur la télé") : g_outTo == InCorner ? T("Dans le coin") : g_outTo == Radio ? T("À la radio") : g_player->live() ? T("En direct") : clockText(g_player->position())), 14.5f, 0, 340 - x), x + 25, y + 45, 14.5f, kGrey, 0, 0);
+        rbox(x, y + 36, 19, 19, kAccent, 9.5f), txtMid("B", x + 9.5f, y + 45.5f, 12.5f, kWhite, 1, 2);
+        txtMid(fit(std::string(T("gardé : revenir")) + "  ·  " + std::string(st == PS::Resolving || st == PS::Buffering ? T("Chargement…") : st == PS::Error ? T("Erreur") : g_player->paused() ? T("En pause") : g_outTo == OnTv || g_outTo == OnGame ? T("Sur la télé") : g_outTo == InCorner ? T("Dans le coin") : g_outTo == Radio ? T("À la radio") : g_player->live() ? T("En direct") : clockText(g_player->position())), 14.5f, 0, 340 - x), x + 25, y + 45, 14.5f, kGrey, 0, 0);
         const bool p = wd(1301, 378, y, 58, 64, false, [] { g_player->setPaused(!g_player->paused()); });
         if (p) ring(381, y + 6, 52, 52, kAccent, 26, 2.5f);
         icon(g_player->paused() ? IcPlay : IcPause, 392, y + 10, 30, kWhite);
@@ -1897,7 +1901,7 @@ static std::vector<KeyEv> g_keys;
 static std::atomic<ULONGLONG> g_heldAt{0}, g_padAt{0};
 static std::atomic<DWORD> g_held{0};       // la flèche ou le bouton gardé appuyé
 static std::atomic<ULONGLONG> g_heldFrom{0};
-static std::atomic<bool> g_yDown{false};
+static std::atomic<bool> g_yDown{false}, g_bDown{false};
 static std::atomic<int> g_padDid{0};  // LB et RB ensemble : 1 relâchées vite
 static void onKey(DWORD k, WORD, BYTE, BOOL, BOOL alt, BOOL was, BOOL up) {
     if (k == (DWORD)g_set.key) { if (up) g_heldAt = 0; else if (!was && k >= VK_F1 && k <= VK_F12) g_heldAt = GetTickCount64(); }
@@ -1911,6 +1915,7 @@ static void onKey(DWORD k, WORD, BYTE, BOOL, BOOL alt, BOOL was, BOOL up) {
     if (dir && !up && !was) g_heldFrom = GetTickCount64(), g_held = k;
     else if (up && k == g_held) g_held = 0;
     if (k == PY_) g_yDown = !up;
+    if (k == PB) g_bDown = !up;
     if (up) return;
     if (!was) tvWatchKey(k);
     KeyEv e{k, was != 0, alt != 0, (GetKeyState(VK_CONTROL) & 0x8000) != 0, ""};
@@ -1922,6 +1927,8 @@ static void onKey(DWORD k, WORD, BYTE, BOOL, BOOL alt, BOOL was, BOOL up) {
     std::lock_guard<std::mutex> l(*g_kmx);
     if (g_keys.size() < 64) g_keys.push_back(e);
 }
+static bool g_bTap = false;         // B, pareil : court il recule, gardé il revient à la vidéo. Le jeu, lui, ne l'entend pas
+static bool inCar() { return PED::IS_PED_IN_ANY_VEHICLE(PLAYER::PLAYER_PED_ID(), FALSE, FALSE, FALSE) != 0; }
 static bool g_yTap = false;         // Y vient d'être appuyé dans une liste : court ou gardé ?
 static ULONGLONG g_tapAt = 0;       // un premier appui attend peut-être le second
 static void appKey() {
@@ -1973,6 +1980,7 @@ static void handleKey(const KeyEv& e) {
     }
     if (g_place) return placeKey(k);
     if (g_fix) return fixKey(k);
+    if (k == PY_ && inCar()) return;  // au volant, Y fait descendre : il n'est qu'au jeu
     if (g_on && !was && g_page == Play && (k == 'F' || k == PY_) && g_player->state() != PS::Idle && g_outTo != OnTv) {
         g_ctlAt = GetTickCount64();
         if (g_remote) return pauseFlip();
@@ -2009,7 +2017,7 @@ static void handleKey(const KeyEv& e) {
     else if (k == VK_LEFT || k == PLeft) move(-1, 0);
     else if (k == VK_RIGHT || k == PRight) move(1, 0);
     else if (k == PA && !was) accept();
-    else if (k == PB && !was) back();
+    else if (k == PB && !was) { if (g_page != Play && g_page != Type && playingNow()) g_bTap = true; else back(); }
     else if (g_page == Type) {
         if (k == PX_ || k == VK_BACK) eraseLetter(), suggestSoon();
         else if (k == PY_ && !was) g_text += ' ', suggestSoon();
@@ -2473,7 +2481,7 @@ static void backToVideo() {  // la page de ce qui passe en ce moment
     go(Play, 5000);
 }
 static void heldTick(PS st, ULONGLONG now) {  // ce que fait une touche gardée appuyée
-    static ULONGLONG last = 0, step = 0, yAt = 0;
+    static ULONGLONG last = 0, step = 0, yAt = 0, bAt = 0;
     const double dt = last ? std::min<double>((now - last) / 1000.0, 0.1) : 0;
     last = now;
     const DWORD k = g_held;
@@ -2515,6 +2523,12 @@ static void heldTick(PS st, ULONGLONG now) {  // ce que fait une touche gardée 
             if (list && !still) g_held = 0, focusOn(was);  // au bout de la liste, on s'arrête
         }
         if (p != g_page || t != g_tab) g_held = 0;
+    }
+    if (g_bTap) {
+        if (!bAt) bAt = now;
+        if (!g_on || g_page == Play || g_page == Type) g_bTap = false, bAt = 0;
+        else if (!g_bDown) g_bTap = false, bAt = 0, g_dirty = true, back();
+        else if (now - bAt > 350) g_bTap = false, bAt = 0, g_dirty = true, backToVideo();
     }
     // Y dans une liste : un appui revient à la vidéo, gardé il fait pause
     if (g_yTap) {
@@ -2608,14 +2622,14 @@ static void tick() {
     g_player->soundOnly(g_outTo == Radio), radioTick(g_player->state());
     gameTv();
     const bool wasUp = g_phoneUp;
-    g_phoneUp = phoneScreenOpen();
+    g_phoneUp = g_ready && phoneScreenOpen();
     if (g_phoneUp && !wasUp) phoneSince = now;
     if (g_phoneUp) phoneSeen = now;
     static bool onPhone = false;  // ouverte sur le téléphone : elle se range avec lui
     if (!g_on || (g_tvOn && !g_remote)) onPhone = false;
     else if (g_phoneUp) onPhone = true;
     else if (onPhone && now - phoneSeen > 600) closeApp();
-    if (phoneTileChosen() && g_phoneUp && !g_on && !g_place && !g_focus) g_tvOn ? remote() : openApp(true), g_dirty = true;
+    if (phoneTileChosen() && g_phoneUp && !g_on && !g_place && !g_focus) g_tvOn ? remote() : (openApp(true), backToVideo()), g_dirty = true;
     resolverWarm(g_on ? 3 : g_phoneUp || g_tvOn || g_place || g_focus || st != PS::Idle || (g_openedAt && now - g_openedAt < 60000) ? 1 : 0, g_set.quality);
     if (g_on) g_openedAt = now;
     netImagePump();
@@ -2635,14 +2649,11 @@ static void tick() {
 
     FrameP f = g_player->frame();
     const bool small = g_on && g_page == Play && g_outTo == OnPhone;
+    g_lowWanted = small;
     if (small && f && f->serial != g_vserial) {  // le téléphone n'a besoin que de 512 x 288
-        static std::vector<uint32_t> px(512 * 288);
-        const uint32_t sx = (f->w << 16) / 512, sy = (f->h << 16) / 288;
-        for (int y = 0; y < 288; y++) {
-            const uint32_t* s = &f->px[size_t((y * sy + sy / 2) >> 16) * f->w];
-            uint32_t* d = &px[size_t(y) * 512];
-            for (uint32_t x = 0, p = sx / 2; x < 512; x++, p += sx) d[x] = s[p >> 16] | 0xFF000000u;
-        }
+        static std::vector<uint32_t> mine;
+        if (!f->lowOk) lowRes(*f, mine);  // les premières images ; ensuite le lecteur l'a déjà fait
+        const std::vector<uint32_t>& px = f->lowOk ? f->low : mine;
         if (g_vtex < 0) g_vtex = createTextureFromPixels(px.data(), 512, 288);
         else setTexturePixels(g_vtex, px.data(), 512, 288);
         g_vserial = f->serial;
@@ -2762,11 +2773,27 @@ static void watchdog() {  // le jeu est en pause ou charge : la vidéo attend
     }
 }
 static void scriptMain() {
+    LARGE_INTEGER t0, t1, fq;
+    QueryPerformanceCounter(&t0), QueryPerformanceFrequency(&fq);
     keyboardHandlerRegister(&onKey);
     phoneStart();
     tvWatchStart();
+    // Se mettre devant l'image du jeu et ses fonctions de télé prend du temps (ViceHook crée deux cartes graphiques
+    // d'essai, et chaque accroche fait le tour des fils de Windows) : à côté, le jeu ne se fige plus au chargement.
+    std::thread([] {
+        LARGE_INTEGER a, b, c, d, f;
+        QueryPerformanceFrequency(&f), QueryPerformanceCounter(&a);
+        if (!screenStart()) tvLog("l'image du jeu n'est pas accessible : pas d'affichage sur la télé");
+        QueryPerformanceCounter(&b);
+        phoneScreenOpen();
+        g_ready = true;
+        QueryPerformanceCounter(&c);
+        tvWatchHooks();
+        QueryPerformanceCounter(&d);
+        auto ms = [&](LARGE_INTEGER x, LARGE_INTEGER y) { return (y.QuadPart - x.QuadPart) * 1000.0 / f.QuadPart; };
+        tvLog("installé à côté du jeu : image %.0f ms, téléphone %.0f ms, télés %.0f ms", ms(a, b), ms(b, c), ms(c, d));
+    }).detach();
     inputClaim(g_mod, "ViceTV", &g_set.key, 1, T("ouvrir ViceTV"));
-    if (!screenStart()) tvLog("l'image du jeu n'est pas accessible : pas d'affichage sur la télé");
     const bool toUnpack = GetFileAttributesW((g_paths.tools + L"\\yt-dlp.zip").c_str()) != INVALID_FILE_ATTRIBUTES;
     if ((!toUnpack && GetFileAttributesW(ytdlpPath().c_str()) == INVALID_FILE_ATTRIBUTES) || GetFileAttributesW(g_paths.ffmpeg.c_str()) == INVALID_FILE_ATTRIBUTES)
         showNotification(T("ViceTV : il manque yt-dlp ou ffmpeg dans mods\\ViceTV\\tools"));
@@ -2782,9 +2809,11 @@ static void scriptMain() {
     checkVersion();
     DeleteFileW((g_paths.dir + L"\\ffmpeg.log").c_str());  // laissé par une ancienne version
     tvLog("ViceTV %s (%s), créé par xolde, prêt : %s ouvre l'appli, %dp, %d favoris, %d télés", kVersion, kLangs[g_lang].code, g_set.keyName.c_str(), g_set.quality, (int)g_fav.size(), (int)g_tvs.size());
+    bool told = false;
     for (;;) {
         g_beat = GetTickCount64();
         tick();
+        if (!told) told = true, QueryPerformanceCounter(&t1), tvLog("premier passage : %.0f ms", (t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart);
         WAIT(0);
     }
 }

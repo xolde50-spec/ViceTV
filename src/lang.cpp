@@ -8,7 +8,7 @@ const Lang kLangs[kLangCount] = {
     {"pt", "Português", "pt", "BR", "PT", true}, {"it", "Italiano", "it", "IT", "IT", true},    {"pl", "Polski", "pl", "PL", "PL", true},    {"ru", "Русский", "ru", "RU", "RU", true},
     {"tr", "Türkçe", "tr", "TR", "TR", true},    {"zh", "简体中文", "zh-CN", "TW", "ZH", false}, {"ja", "日本語", "ja", "JP", "JA", false},  {"ko", "한국어", "ko", "KR", "KO", false}};
 static const char* const kWords[][kLangCount] = {
-    {"Revenir", "Go back", "Volver", "Zurück", "Voltar", "Torna", "Wróć", "Вернуться", "Geri dön", "返回", "戻る", "돌아가기"},
+    {"gardé : revenir", "hold to go back", "mantén: volver", "halten: zurück", "segure: voltar", "tieni: torna", "trzymaj: wróć", "держать: назад", "basılı tut: dön", "长按返回", "長押しで戻る", "길게: 돌아가기"},
     {"Mes vidéos", "My videos", "Mis vídeos", "Meine Videos", "Meus vídeos", "I miei video", "Moje filmy", "Мои видео", "Videolarım", "我的视频", "マイ動画", "내 동영상"},
     {"Historique", "History", "Historial", "Verlauf", "Histórico", "Cronologia", "Historia", "История", "Geçmiş", "历史记录", "履歴", "기록"},
     {"Playlists", "Playlists", "Listas", "Playlists", "Playlists", "Playlist", "Playlisty", "Плейлисты", "Listeler", "播放列表", "再生リスト", "재생목록"},

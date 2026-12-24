@@ -26,6 +26,13 @@ Mod made by **xolde**. Story mode only.
 
 <img src="images/settings.png" alt="The ViceTV settings page on the phone" width="260">
 
+## New in 3.4
+
+- In a car, Y only gets you out, even with the app open
+- Hold B to go back to the current video; opening ViceTV from the phone takes you straight to it
+- No more freeze of about a second when your save loads
+- Smoother YouTube playlists, and less work for the game while a video plays on the phone
+
 ## New in 3.3
 
 - 10 new languages: Spanish, German, Portuguese, Italian, Polish, Russian, Turkish, Chinese, Japanese and Korean
@@ -72,7 +79,8 @@ You need GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vic
 | Open the app | F5 | ViceTV icon on the phone |
 | Pause, app closed | F5 twice | LB + RB |
 | Quit the video, app closed | hold F5 for 1 s | hold LB + RB for 1 s |
-| Full screen / landscape | F | Y |
+| Full screen / landscape | F | Y, on foot |
+| Back to the current video | F | hold B |
 | Confirm / back | Enter / Backspace | A / B |
 | Change tab | Tab | LB / RB |
 
@@ -89,13 +97,13 @@ In front of a TV in the game, press **F5** to put ViceTV on it. With the Homeste
 Windows or your antivirus may show a warning: the files are not signed, and a mod attaches to the game while it runs. To check that you have the right zip, compare its fingerprint:
 
 ```powershell
-Get-FileHash "ViceTV-3.3-par-xolde.zip"
+Get-FileHash "ViceTV-3.4-par-xolde.zip"
 ```
 
 | File | SHA-256 |
 |---|---|
-| ViceTV-3.3-par-xolde.zip | `41048d0a7410b7cf7173c27c5f028bffe76a1e76f94cafc8cab60972ca47ff3d` |
-| ViceTV.asi | `44051cd533ab95fdb7b0d5d18cd6e673292e8769a05ad2eb844c21c40329ad79` |
+| ViceTV-3.4-par-xolde.zip | `f5e0d609ea76c221cfeda51e77d94dbc097bad7d0b1e59c9687c039eb8a3474d` |
+| ViceTV.asi | `2d5f8f173c3a7cd9d6d901370dae718cbd1faeb2357b64540e45990a1aaab631` |
 
 ## Good to know
 

@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.3
+  ViceTV 3.4
   YouTube and Twitch right inside GTA VI
   Mod made by xolde
 ==============================================================
@@ -80,8 +80,14 @@ During a video
                                       play from there
 
 While looking for another video in the app
-   The current one stays in the bottom bar. Y or F goes back to it, Y
-   held or Space pauses it, X or Delete quits it.
+   The current one stays in the bottom bar. Hold B, or press F, to go
+   back to it. Space pauses it, X or Delete quits it.
+   Opening ViceTV again from the phone also takes you back to it.
+
+In a car
+   Y only gets you out of the car, even with the app open. On foot, Y
+   also goes back to the video, pauses it when held, and does full
+   screen in the player.
 
 On a controller, once the app is closed
    LB + RB together ................. pause / play

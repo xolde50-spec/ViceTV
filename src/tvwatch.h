@@ -12,6 +12,7 @@ struct GameTv {
     bool movieOn = false;      // le jeu y passait quelque chose quand on est arrivé
 };
 void tvWatchStart();           // fil des scripts, une fois
+void tvWatchHooks();           // ensuite, sur un fil à part : les accroches
 void tvWatchTick();            // fil des scripts, à chaque image du jeu
 void tvWatchKey(DWORD vk);     // une touche ou un bouton vient d'être appuyé (n'importe quel fil)
 bool tvWatchNow(GameTv& tv);   // une télé allumée, juste devant le joueur

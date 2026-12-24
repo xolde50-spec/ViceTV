@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -18,6 +19,7 @@
 std::wstring wide(const std::string& s);
 std::string utf8(const std::wstring& s);
 void tvLog(const char* fmt, ...);
+void diskRun(std::function<void()> job);  // écrit sur le disque sans faire attendre le jeu, dans l'ordre demandé
 
 struct Paths { std::wstring dir, ytdlp, ffmpeg, tools; };
 extern Paths g_paths;
@@ -31,7 +33,9 @@ void raiseTree(HANDLE proc);  // priorité normale, enfants compris
 int runCapture(const std::wstring& cmd, std::string& out, DWORD timeoutMs, const std::atomic<bool>* cancel);
 std::wstring quoteArg(const std::wstring& a);
 
-struct Frame { int w, h; std::vector<uint32_t> px; double t; uint64_t serial; };
+struct Frame { int w, h; std::vector<uint32_t> px; double t; uint64_t serial; std::vector<uint32_t> low; bool lowOk = false; };  // LOW : la même en 512 x 288, pour le téléphone
+void lowRes(const Frame& f, std::vector<uint32_t>& o);
+extern std::atomic<bool> g_lowWanted;  // la vidéo est sur le téléphone
 typedef std::shared_ptr<Frame> FrameP;
 extern std::atomic<int> g_lateFrames;  // images montrées par le lecteur, mais pas encore prêtes au moment du dessin
 

@@ -287,10 +287,22 @@ uint64_t hkSize(float* out, uint64_t key) {
 #pragma pack(push, 1)
 struct TexDesc { uint16_t w, h, mips = 1; uint8_t u6 = 1, format = 0x1C, u8 = 0xFF, u9 = 0, u10 = 1, u11 = 0, f12 = 0, f13 = 0, pad[2]{}; };
 #pragma pack(pop)
-const char* loadIcon() {
+const char* iconPlaces() {
     // le début de ces fonctions peut déjà être détourné par Homestead : la suite suffit pour les reconnaître
     if (!same(g_game + kSym[StoreImage].rva + 24, "E8 ? ? ? ? 48 85 C0 74 60 0F B7 40 06 48 8B 0D") || !same(g_game + kSym[TxdImage].rva + 23, "89 D6 4C 89 C0 31 D2 4C 8B 15") ||
         !same(g_game + kSym[Ready].rva + 10, "53 48 83 EC 30 4C 8B 79 08") || !same(g_game + kSym[NatSize].rva + 5, "48 C7 01 00 00 00 00 48 85 D2")) return "la recherche d'images du jeu a changé";
+    return nullptr;
+}
+// Tant que notre image n'est pas rangée, ces trois-là laissent tout passer : on peut les poser d'avance, à côté du jeu.
+const char* hookIcon() {
+    if (const char* why = iconPlaces()) return why;
+    HMODULE me = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void*)&hkStoreImage, &me);
+    if (!hookInstall(me, g_game + kSym[Ready].rva, (void*)&hkReady, (void**)&g_ready, nullptr, 0) || !hookInstall(me, g_game + kSym[NatSize].rva, (void*)&hkSize, (void**)&g_size, nullptr, 0) ||
+        !hookInstall(me, g_game + kSym[StoreImage].rva, (void*)&hkStoreImage, (void**)&g_storeImage, nullptr, 0)) return "accroche refusée";
+    return nullptr;
+}
+const char* loadIcon() {
     void* store = g_game + kPicStore;
     uint64_t vt = 0;
     if (!rd((uint64_t)store, vt) || vt != (uint64_t)(g_game + kPicStoreVt)) return "les images du jeu ne sont pas prêtes";
@@ -309,10 +321,6 @@ const char* loadIcon() {
         fn<void (*)(void*, uint32_t*, uint64_t, void*)>(RegDict)(&slotOf, &slot, kDict, dict);
         if (slot == 0x3FFFFF) return "dictionnaire non rangé";
     }
-    HMODULE me = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void*)&hkStoreImage, &me);
-    if (!hookInstall(me, g_game + kSym[Ready].rva, (void*)&hkReady, (void**)&g_ready, nullptr, 0) || !hookInstall(me, g_game + kSym[NatSize].rva, (void*)&hkSize, (void**)&g_size, nullptr, 0) ||
-        !hookInstall(me, g_game + kSym[StoreImage].rva, (void*)&hkStoreImage, (void**)&g_storeImage, nullptr, 0)) return "accroche refusée";
     return nullptr;
 }
 }  // namespace
@@ -335,21 +343,32 @@ void phoneStart() {
 void phoneTick() {
     static const ULONGLONG t0 = GetTickCount64();
     static bool tried = false;
+    static std::atomic<int> hooks{0};  // 1 en cours, 2 posées, 3 refusées
+    static const char* refused = nullptr;
     if (!g_ok || g_dead || tried) return;
-    // Homestead vérifie ces fonctions à son démarrage, puis les détourne : on passe après lui
-    const ULONGLONG dt = GetTickCount64() - t0;
-    const bool his = GetModuleHandleW(L"homestead.dll") != nullptr;
-    const bool done = !same(g_game + kSym[StoreImage].rva, "41 56 56 57 53 48 83 EC 58 48 89 CF 4C 89 C1");
-    if (his ? (done ? dt > 4000 : dt > 20000) : dt > 1500) {
-        tried = true;
+    if (!hooks) {
+        // Homestead vérifie ces fonctions à son démarrage, puis les détourne : on passe après lui
+        const ULONGLONG dt = GetTickCount64() - t0;
+        const bool his = GetModuleHandleW(L"homestead.dll") != nullptr;
+        const bool done = !same(g_game + kSym[StoreImage].rva, "41 56 56 57 53 48 83 EC 58 48 89 CF 4C 89 C1");
+        if (!(his ? (done ? dt > 4000 : dt > 20000) : dt > 1500)) return;
+        hooks = 1;
+        risky();
+        std::thread([] { refused = hookIcon(), hooks = refused ? 3 : 2; }).detach();
+        return;
+    }
+    if (hooks == 1) return;
+    tried = true;
+    const char* why = refused;
+    if (!why) {
         risky();
         lock(true);
-        const char* why = loadIcon();
+        why = loadIcon();
         lock(false);
-        if (why) tvLog("image de l'icône : %s", why);
-        else tvLog("image de l'icône prête");
-        g_iconReady = !why;
     }
+    if (why) tvLog("image de l'icône : %s", why);
+    else tvLog("image de l'icône prête");
+    g_iconReady = !why;
 }
 bool phoneTileLanded() { return g_landed; }
 bool phoneTileFocused() { return g_landed && g_home && g_focus == kApp; }

@@ -71,26 +71,49 @@ std::string logClean(const std::string& s) {
     }
     return o;
 }
+// Le disque se fait attendre, surtout avec un antivirus : un fil à part écrit, dans l'ordre, et le jeu ne l'attend jamais.
+void diskRun(std::function<void()> job) {
+    struct Disk { std::mutex mx; std::condition_variable cv; std::deque<std::function<void()>> jobs; };
+    static Disk* d = [] {
+        Disk* n = new Disk;
+        std::thread([n] {
+            for (;;) {
+                std::function<void()> j;
+                {
+                    std::unique_lock<std::mutex> l(n->mx);
+                    n->cv.wait(l, [n] { return !n->jobs.empty(); });
+                    j = std::move(n->jobs.front()), n->jobs.pop_front();
+                }
+                j();
+            }
+        }).detach();
+        return n;
+    }();
+    std::lock_guard<std::mutex> l(d->mx);
+    d->jobs.push_back(std::move(job));
+    d->cv.notify_one();
+}
 void tvLog(const char* fmt, ...) {
-    static std::mutex mx;
-    std::lock_guard<std::mutex> l(mx);
-    static bool first = true;
-    static long total = 0;
+    static std::atomic<long> total{0};
     if (total > 400000) return;
-    FILE* f = _wfopen((g_paths.dir + L"\\vicetv.log").c_str(), first ? L"w" : L"a");
-    first = false;
-    if (!f) return;
     SYSTEMTIME t;
     GetLocalTime(&t);
-    total += fprintf(f, "[%02d:%02d:%02d.%03d] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    char at[24], b[4096] = "";
+    snprintf(at, sizeof(at), "[%02d:%02d:%02d.%03d] ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
     va_list a;
     va_start(a, fmt);
-    char b[4096];
-    const int n = vsnprintf(b, sizeof(b), fmt, a);
+    vsnprintf(b, sizeof(b), fmt, a);
     va_end(a);
-    if (n > 0) total += fprintf(f, "%s", logClean(b).c_str());
-    fputc('\n', f);
-    fclose(f);
+    diskRun([line = std::string(at), text = std::string(b)] {
+        static bool first = true;
+        FILE* f = _wfopen((g_paths.dir + L"\\vicetv.log").c_str(), first ? L"w" : L"a");
+        first = false;
+        if (!f) return;
+        const std::string all = line + logClean(text) + "\n";
+        total += (long)all.size();
+        fwrite(all.data(), 1, all.size(), f);
+        fclose(f);
+    });
 }
 
 static bool there(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
@@ -285,6 +308,16 @@ constexpr int kRate = 48000, kBlock = kRate / 25, kBlocks = 6;  // blocs de 40 m
 constexpr int kFps = 30;
 constexpr size_t kMaxFrames = 10;
 std::atomic<int> g_lateFrames{0};
+std::atomic<bool> g_lowWanted{false};
+void lowRes(const Frame& f, std::vector<uint32_t>& o) {
+    o.resize(512 * 288);
+    const uint32_t sx = (f.w << 16) / 512, sy = (f.h << 16) / 288;
+    for (int y = 0; y < 288; y++) {
+        const uint32_t* s = &f.px[size_t((y * sy + sy / 2) >> 16) * f.w];
+        uint32_t* d = &o[size_t(y) * 512];
+        for (uint32_t x = 0, p = sx / 2; x < 512; x++, p += sx) d[x] = s[p >> 16] | 0xFF000000u;
+    }
+}
 struct Player::Run {
     std::atomic<bool> stop{false};  // plus personne ne veut de cette lecture : ne redevient jamais faux
     std::atomic<bool> end{false};   // fin de cet essai
@@ -569,7 +602,8 @@ void Player::main(std::shared_ptr<Run> r, double from, bool resolved, int qualit
                 }
                 if (!f) f = std::make_shared<Frame>(), f->w = W, f->h = H, f->px.resize(size_t(W) * H);
                 if (vp.read(f->px.data(), f->px.size() * 4, r->end) < f->px.size() * 4) break;
-                f->t = double(n) / kFps, f->serial = ++m_serial;
+                f->t = double(n) / kFps, f->serial = ++m_serial, f->lowOk = g_lowWanted;
+                if (f->lowOk) lowRes(*f, f->low);
                 std::lock_guard<std::mutex> l(r->mx);
                 r->frames.push_back(f);
             }

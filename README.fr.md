@@ -26,6 +26,13 @@ Mod créé par **xolde**. Mode histoire uniquement.
 
 <img src="images/reglages.png" alt="La page Réglages de ViceTV sur le téléphone" width="260">
 
+## Les nouveautés de la 3.4
+
+- En voiture, Y sert uniquement à descendre, même avec l'appli ouverte
+- B gardé appuyé revient à la vidéo en cours ; rouvrir ViceTV depuis le téléphone y mène directement
+- Le jeu ne se fige plus environ une seconde au chargement de la partie
+- Playlists YouTube plus fluides, et moins de travail pour le jeu quand une vidéo passe sur le téléphone
+
 ## Les nouveautés de la 3.3
 
 - 10 nouvelles langues : espagnol, allemand, portugais, italien, polonais, russe, turc, chinois, japonais et coréen
@@ -72,7 +79,8 @@ Il te faut GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/v
 | Ouvrir l'appli | F5 | icône ViceTV du téléphone |
 | Pause, appli fermée | F5 deux fois | LB + RB |
 | Quitter la vidéo, appli fermée | F5 gardée 1 s | LB + RB gardées 1 s |
-| Plein écran / paysage | F | Y |
+| Plein écran / paysage | F | Y, à pied |
+| Revenir à la vidéo en cours | F | B gardé |
 | Valider / revenir | Entrée / Retour | A / B |
 | Changer d'onglet | Tab | LB / RB |
 
@@ -89,13 +97,13 @@ Devant une télé du jeu, appuie sur **F5** pour y mettre ViceTV. Avec le mod Ho
 Windows ou ton antivirus peuvent afficher un avertissement : les fichiers ne sont pas signés, et un mod s'ajoute au jeu pendant qu'il tourne. Pour vérifier que ton zip est le bon, compare son empreinte :
 
 ```powershell
-Get-FileHash "ViceTV-3.3-par-xolde.zip"
+Get-FileHash "ViceTV-3.4-par-xolde.zip"
 ```
 
 | Fichier | SHA-256 |
 |---|---|
-| ViceTV-3.3-par-xolde.zip | `41048d0a7410b7cf7173c27c5f028bffe76a1e76f94cafc8cab60972ca47ff3d` |
-| ViceTV.asi | `44051cd533ab95fdb7b0d5d18cd6e673292e8769a05ad2eb844c21c40329ad79` |
+| ViceTV-3.4-par-xolde.zip | `f5e0d609ea76c221cfeda51e77d94dbc097bad7d0b1e59c9687c039eb8a3474d` |
+| ViceTV.asi | `2d5f8f173c3a7cd9d6d901370dae718cbd1faeb2357b64540e45990a1aaab631` |
 
 ## Bon à savoir
 

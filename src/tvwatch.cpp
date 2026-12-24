@@ -342,8 +342,10 @@ bool facing(Entity e, float reach) {  // devant le joueur, et dans l'image
 }
 }  // namespace
 
-void tvWatchStart() {
-    g_scriptThread = GetCurrentThreadId();
+static bool g_direct[Count] = {};
+static std::atomic<bool> g_hooked{false};
+void tvWatchStart() { g_scriptThread = GetCurrentThreadId(); }
+void tvWatchHooks() {
     Handler h[Count];
     NativeWatcher w[Count];
     tables(h, w, std::make_integer_sequence<int, Count>());
@@ -351,10 +353,17 @@ void tvWatchStart() {
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void*)&tvWatchStart, &me);
     uint8_t* game = (uint8_t*)getGameBase();
     const bool known = game && getGameVersion() == 1794606036u;
+    // nativeWatch ne montre pas les appels des autres mods (Homestead) : on se met nous-mêmes devant quand c'est sûr
+    for (int i = 0; i < Count; i++) g_direct[i] = known && rightPlace(game + kNat[i].rva, kNat[i].id) && hookInstall(me, game + kNat[i].rva, (void*)h[i], (void**)&g_orig[i], nullptr, 0) > 0;
+    g_hooked = true;
+}
+static void hookRest() {  // celles qui n'ont pas pu l'être : par ViceHook, qui ne l'accepte que du fil des scripts
+    Handler h[Count];
+    NativeWatcher w[Count];
+    tables(h, w, std::make_integer_sequence<int, Count>());
     int direct = 0, simple = 0;
     for (int i = 0; i < Count; i++) {
-        // nativeWatch ne montre pas les appels des autres mods (Homestead) : on se met nous-mêmes devant quand c'est sûr
-        if (known && rightPlace(game + kNat[i].rva, kNat[i].id) && hookInstall(me, game + kNat[i].rva, (void*)h[i], (void**)&g_orig[i], nullptr, 0) > 0) direct++;
+        if (g_direct[i]) direct++;
         else if (nativeWatch(kNat[i].id, w[i])) simple++;
         else tvLog("télés du jeu : %s introuvable", kNat[i].name);
     }
@@ -369,6 +378,8 @@ void tvWatchKey(DWORD vk) {
     g_keyAt = GetTickCount64(), g_keyVk = vk, g_keyDir = vk == VK_LEFT || vk == 0xCD ? -1 : 1;
 }
 void tvWatchTick() {
+    static bool rest = false;
+    if (!rest && g_hooked) rest = true, hookRest();
     static ULONGLONG before = 0;
     const ULONGLONG now = GetTickCount64(), gap = before ? now - before : 0;
     before = now;
