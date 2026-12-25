@@ -26,6 +26,13 @@ Mod made by **xolde**. Story mode only.
 
 <img src="images/settings.png" alt="The ViceTV settings page on the phone" width="260">
 
+## New in 3.7
+
+- Fixed: the very large wall TV that stayed black now shows the picture, and it fills the screen
+- Fixed: a video could go to a TV on the floor below or above. ViceTV now takes the TV you are looking at, or the nearest one on your floor
+- Fixed: some TVs went off by themselves a few seconds after the video started
+- New setting: turn off the LB + RB controller shortcut (pause and quit) if it gets in your way
+
 ## New in 3.6
 
 - Lighter: less processor and memory used while a video plays, above all on the TVs and in 1080p
@@ -79,7 +86,7 @@ Mod made by **xolde**. Story mode only.
 1. Close the game.
 2. Download the zip, right-click it and choose **Extract All**.
 3. Double-click **Installer.bat**. It asks for your language, finds your game, copies the mod and offers to add ViceHook if you do not have it.
-4. Start the game and press **F5**.
+4. Start the game, take out your phone and choose **ViceTV**, or press **F5**.
 
 You need GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vicehook) 0.29.2 or newer (included in the zip) and Windows 10 or 11. Tested with VODKA 0.9.2.
 
@@ -97,6 +104,8 @@ You need GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vic
 | Confirm / back | Enter / Backspace | A / B |
 | Change tab | Tab | LB / RB |
 
+The LB + RB shortcut can be turned off in the Settings.
+
 In front of a TV in the game, press **F5** to put ViceTV on it. With the Homestead mod, simply change channel.
 
 ## Is it safe?
@@ -110,13 +119,13 @@ In front of a TV in the game, press **F5** to put ViceTV on it. With the Homeste
 Windows or your antivirus may show a warning: the files are not signed, and a mod attaches to the game while it runs. To check that you have the right zip, compare its fingerprint:
 
 ```powershell
-Get-FileHash "ViceTV-3.6-par-xolde.zip"
+Get-FileHash "ViceTV-3.7-par-xolde.zip"
 ```
 
 | File | SHA-256 |
 |---|---|
-| ViceTV-3.6-par-xolde.zip | `e7cd27b3790abd0cd9c6a56350cda33c3b2ec6779939f02f82bf379009e1e30c` |
-| ViceTV.asi | `7a7edb5b532cd2a032773c121ef279931f9eb9d50a2e4d3e3a6f6fb7025ac92c` |
+| ViceTV-3.7-par-xolde.zip | `00a22a4914a228974f90ffbf973c2ad9045b8fb7f4b6bc61d292c2d6e21f6e83` |
+| ViceTV.asi | `56675300771486643a2dcdf2d2655e67e4f4a08d223f7a4988633dee5e2f30d7` |
 
 ## Good to know
 

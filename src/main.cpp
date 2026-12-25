@@ -23,10 +23,10 @@
 HMODULE g_mod;
 static Player* g_player;  // jamais détruit : ses fils peuvent finir après nous
 
-constexpr const char* kVersion = "3.6";
+constexpr const char* kVersion = "3.7";
 
 // ---- Réglages et fichiers
-struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; bool langSet = false, chain = true, level = true; std::string keyName = "F5"; } g_set;
+struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; bool langSet = false, chain = true, level = true, pad = true; std::string keyName = "F5"; } g_set;
 static std::vector<Vid> g_fav;
 static std::vector<Tv> g_tvs;
 static std::vector<std::string> g_history;
@@ -71,8 +71,8 @@ static void saveSettings() {
     char b[1200];
     snprintf(b, sizeof(b),
              "; ViceTV\r\n; language : en, fr, es, de, pt, it, pl, ru, tr, zh, ja, ko\r\nlangue=%s\r\n; qualite : 360, 480, 720 ou 1080\r\nqualite=%d\r\nvolume=%d\r\n; toutes les videos au meme niveau / same loudness : 0, 1\r\nvolume_auto=%d\r\n"
-             "; touche qui ouvre l'appli : une lettre, ou F1 a F12\r\ntouche_rapide=%s\r\n; si l'image de la tele glisse quand tu tournes la camera : 0, 1, 2 ou 3\r\nretard=%d\r\n; l'image dans l'ecran meme de la tele : 1, ou dessinee par-dessus : 0\r\nintegre=%d\r\nlumiere=%d\r\n; enchainer les videos / autoplay : 0, 1\r\nenchainer=%d\r\n",
-             kLangs[g_lang].code, g_set.quality, g_set.volume, g_set.level, g_set.keyName.c_str(), g_set.delay, g_set.inside, g_set.light, g_set.chain);
+             "; touche qui ouvre l'appli : une lettre, ou F1 a F12\r\ntouche_rapide=%s\r\n; si l'image de la tele glisse quand tu tournes la camera : 0, 1, 2 ou 3\r\nretard=%d\r\n; l'image dans l'ecran meme de la tele : 1, ou dessinee par-dessus : 0\r\nintegre=%d\r\nlumiere=%d\r\n; enchainer les videos / autoplay : 0, 1\r\nenchainer=%d\r\n; LB + RB a la manette, appli fermee : pause, gardes : arret / controller shortcut : 0, 1\r\nraccourci_manette=%d\r\n",
+             kLangs[g_lang].code, g_set.quality, g_set.volume, g_set.level, g_set.keyName.c_str(), g_set.delay, g_set.inside, g_set.light, g_set.chain, g_set.pad);
     writeAll(g_paths.dir + L"\\ViceTV.ini", b);
 }
 static void loadSettings() {
@@ -91,6 +91,7 @@ static void loadSettings() {
         else if (k == "integre") g_set.inside = n != 0;
         else if (k == "lumiere") g_set.light = std::clamp(n, 0, 2);
         else if (k == "enchainer") g_set.chain = n != 0;
+        else if (k == "raccourci_manette") g_set.pad = n != 0;
         else if (k == "touche_rapide") setKey(v);
     }
 }
@@ -648,7 +649,7 @@ static void setOut(Out o) {
     if (o == OnPhone) g_fid = 0, g_wantId = 5000;
     static bool hinted = false;
     if (o == Radio) g_vserial = 0, viewFrame(nullptr), note(T("Range le téléphone, le son continue"), 5000);
-    if ((o == InCorner || o == Land || o == Radio) && !hinted) hinted = true, showNotification((g_set.keyName + T(" deux fois : pause. ") + g_set.keyName + T(" gardée : quitter. À la manette, LB + RB")).c_str());
+    if ((o == InCorner || o == Land || o == Radio) && !hinted) hinted = true, showNotification((g_set.keyName + T(" deux fois : pause. ") + g_set.keyName + (g_set.pad ? T(" gardée : quitter. À la manette, LB + RB") : T(" gardée : quitter"))).c_str());
     if (o != OnTv) return;
     const V3 p = playerPos();  // la télé déjà réglée la plus proche, sinon on la vise
     g_tv = -1;
@@ -1276,7 +1277,7 @@ static void drawSet() {
     float y = 96;
     const bool adjust = g_tvOn && !g_remote && g_ecran != Ecran::Oui;
     const std::string nv = newVersion();
-    const int rows = 10 + adjust + !nv.empty();
+    const int rows = 11 + adjust + !nv.empty();
     g_sh = g_big ? std::min(52.f, 590.f / rows - 6) : std::min(62.f, 714.f / rows - 8);  // tout tient au-dessus de la barre du bas
     if (adjust) setting(6006, IcMove, T("Ajuster l'image sur cette télé"), "", y, nullptr, [] { g_fix = true; });
     setting(6009, IcGlobe, T("Langue"), kLangs[g_lang].name, y, [](int d) {
@@ -1300,6 +1301,7 @@ static void drawSet() {
         setKey(k[(i + d + 5) % 5]), saveSettings();
         return true;
     }, nullptr);
+    setting(6013, IcPause, T("Pause / arrêt : LB + RB"), g_set.pad ? T("Oui") : T("Non"), y, [](int) { g_set.pad = !g_set.pad, saveSettings(); return true; }, nullptr);
     setting(6007, IcTv, T("Image sur la télé"), g_set.inside ? T("Intégrée") : T("Par-dessus"), y, [](int) { g_set.inside = !g_set.inside, saveSettings(), g_ecranAgain = true; return true; }, nullptr);
     if (g_set.inside) setting(6008, IcQuality, T("Lumière de la télé"), g_set.light == 1 ? T("Plus claire") : g_set.light == 2 ? T("Plus sombre") : T("Normale"), y, [](int d) { g_set.light = (g_set.light + d + 3) % 3, saveSettings(), ecranLumiere(g_set.light); return true; }, nullptr);
     else setting(6003, IcTv, T("Stabilité sur la télé"), T("Niveau ") + std::to_string(g_set.delay), y, [](int d) { g_set.delay = (g_set.delay + d + 4) % 4, saveSettings(); return true; }, nullptr);
@@ -2259,31 +2261,39 @@ static bool isTv(uint64_t model) {  // toutes les télés du jeu, prop_am_tv_01a
     return std::find(std::begin(models), std::end(models), model) != std::end(models);
 }
 // Une télé juste devant le joueur, allumée ou pas : celle du jeu, de Homestead, ou une posée avec Kerosene
-static bool tvAhead(GameTv& tv) {
-    if (tvWatchNow(tv)) return true;
+static GameTv tvOf(Entity e) {  // ce qu'on sait de cette télé
+    GameTv t;
+    if (!tvWatchOf(e, t)) t.entity = e, t.hasEntity = true, t.movie = -1;
+    return t;
+}
+static bool tvLooked(GameTv& tv) {  // celle que le joueur regarde en face
     const Cam c = gameCam();
     V3 hit, nrm;
     Entity e;
-    if (!probe(c.pos + c.fwd * 0.2f, c.pos + c.fwd * 9, hit, nrm, e) || len(hit - playerPos()) > 4.5f) return false;
-    if (!isTv(modelOf(e))) return false;
-    tv = GameTv{}, tv.entity = e, tv.hasEntity = true, tv.movie = -1;
+    if (!probe(c.pos + c.fwd * 0.2f, c.pos + c.fwd * 9, hit, nrm, e) || len(hit - playerPos()) > 4.5f || !isTv(modelOf(e))) return false;
+    tv = tvOf(e);
     return true;
 }
-static bool tvNearby(GameTv& tv) {  // devant le joueur, sinon la plus proche de la pièce
-    if (tvAhead(tv)) return true;
+static bool tvAhead(GameTv& tv) { return tvLooked(tv) || tvWatchNow(tv); }
+static bool tvNearby(GameTv& tv) {  // celle qu'on regarde, sinon la plus proche au même étage
+    if (tvLooked(tv)) return true;
     static std::vector<Entity> all(4096);
     const int n = worldGetAll(VH_WORLD_OBJECTS, all.data(), (int)all.size());
     const V3 me = playerPos();
     const Cam c = gameCam();
     float best = 1e9f;
-    for (int i = 0; i < std::min<int>(n, (int)all.size()); i++) {
-        if (!isTv(modelOf(all[i]))) continue;
-        const V3 p = v3(ENTITY::GET_ENTITY_COORDS(all[i], FALSE)), d = p - me;
-        if (len(d) > 9 || fabsf(d.z) > 3) continue;
-        const float k = len(d) * (dot(norm(p - c.pos), c.fwd) > 0.5f ? 1 : 2);  // celle qu'on regarde d'abord
-        if (k < best) best = k, tv = GameTv{}, tv.entity = all[i], tv.hasEntity = true, tv.movie = -1;
-    }
-    return best < 1e9f;
+    auto far_ = [&](Entity e) {  // très loin si elle est à un autre étage
+        const V3 p = v3(ENTITY::GET_ENTITY_COORDS(e, FALSE)), d = p - me;
+        if (len(d) > 9 || !tvLevel(d.z)) return 1e9f;
+        return len(d) * (dot(norm(p - c.pos), c.fwd) > 0.5f ? 1 : 2);  // celle qu'on a devant soi d'abord
+    };
+    Entity it;
+    for (int i = 0; i < std::min<int>(n, (int)all.size()); i++) if (isTv(modelOf(all[i]))) if (const float k = far_(all[i]); k < best) best = k, it = all[i];
+    GameTv lit;  // une télé allumée d'un modèle inconnu compte aussi
+    if (tvWatchNow(lit) && (best > 1e8f || (lit.hasEntity && far_(lit.entity) < best))) return tv = lit, true;
+    if (best > 1e8f) return false;
+    tv = tvOf(it);
+    return true;
 }
 // Un mur ou un meuble devant l'écran ? Cinq points, un par image du jeu.
 static bool inView(const Tv& t, const Cam& cam) {
@@ -2333,7 +2343,9 @@ static void gameTv() {
     if (!g_tvOn) { sawIt = now; return; }
     const float far_ = len(playerPos() - g_live.c);
     if (!tvWatchStill(g_gtv)) {
-        if (g_page != Type && !g_fix) return leaveTv();
+        // le jeu coupe parfois son propre programme derrière le nôtre : tant qu'une vidéo tourne, la télé reste à ViceTV
+        const bool there = !g_gtv.homestead && g_gtv.hasEntity && ENTITY::DOES_ENTITY_EXIST(g_gtv.entity) && playingNow();
+        if (!there && g_page != Type && !g_fix) return leaveTv();
         g_gtv.homestead = 0, g_gtv.movieOn = false;  // la touche Y sert aussi à écrire : la télé du dessous s'est éteinte, on reste
     }
     if (far_ > 25) return leaveTv();
@@ -2620,7 +2632,7 @@ static void tick() {
         showNotification(T("ViceTV : tout est arrêté"));
     }
     if (g_tapAt && now - g_tapAt > 320 && !g_heldAt) g_tapAt = 0, appKey();  // pas de second appui : l'appli
-    if (g_on || !playingNow()) g_padAt = 0, g_padDid = 0;  // dans l'appli, ces boutons changent d'onglet
+    if (g_on || !g_set.pad || !playingNow()) g_padAt = 0, g_padDid = 0;  // dans l'appli, ces boutons changent d'onglet ; ailleurs, le joueur peut les couper
     if (g_padDid.exchange(0)) pauseFlip();
     if (const ULONGLONG d = g_padAt; d && now - d > 900) {
         g_padAt = 0;

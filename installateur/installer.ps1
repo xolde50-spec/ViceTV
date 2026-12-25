@@ -1,4 +1,4 @@
-﻿# ViceTV 3.6, créé par xolde : copie le mod dans le dossier "mods" du jeu, et ViceHook s'il manque.
+﻿# ViceTV 3.7, créé par xolde : copie le mod dans le dossier "mods" du jeu, et ViceHook s'il manque.
 param([string]$Dossier, [string[]]$Chercher, [switch]$SansQuestion, [string]$Langue)
 $ErrorActionPreference = 'Stop'
 $ici = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -34,7 +34,7 @@ function Voir($p) { [bool]($p -and [IO.Directory]::Exists($p)) }
 
 Write-Host ''
 Dire '=============================================' 'Magenta'
-Dire (L ' ViceTV 3.6 : YouTube et Twitch dans GTA VI' ' ViceTV 3.6: YouTube and Twitch in GTA VI') 'White'
+Dire (L ' ViceTV 3.7 : YouTube et Twitch dans GTA VI' ' ViceTV 3.7: YouTube and Twitch in GTA VI') 'White'
 Dire (L ' créé par xolde' ' made by xolde') 'White'
 Dire '=============================================' 'Magenta'
 Write-Host ''
@@ -263,6 +263,6 @@ foreach ($x in 'disabled', 'off') {  # une ancienne version désactivée dans le
 
 Write-Host ''
 Dire (L 'ViceTV est installé !' 'ViceTV is installed!') 'Green'
-if ($pret) { Dire (L 'Lance le jeu, charge ta partie et appuie sur F5.' 'Start the game, load your save and press F5.') 'White' }
+if ($pret) { Dire (L 'Lance le jeu et charge ta partie. Sors ton téléphone et choisis ViceTV, ou appuie sur F5.' 'Start the game and load your save. Take out your phone and choose ViceTV, or press F5.') 'White' }
 else { Dire (L "Il ne démarrera pas tant que ViceHook n'est pas prêt : relance Installer.bat quand tu veux." "It will not start until ViceHook is ready: run Installer.bat again whenever you want.") 'Yellow' }
 exit 0

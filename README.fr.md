@@ -26,6 +26,13 @@ Mod créé par **xolde**. Mode histoire uniquement.
 
 <img src="images/reglages.png" alt="La page Réglages de ViceTV sur le téléphone" width="260">
 
+## Les nouveautés de la 3.7
+
+- Corrigé : la très grande télé murale qui restait noire affiche maintenant l'image, et elle remplit l'écran
+- Corrigé : une vidéo pouvait partir sur une télé de l'étage du dessous ou du dessus. ViceTV prend maintenant la télé que tu regardes, sinon la plus proche au même étage
+- Corrigé : certaines télés s'éteignaient toutes seules quelques secondes après le début de la vidéo
+- Nouveau réglage : tu peux couper le raccourci manette LB + RB (pause et arrêt) s'il te gêne
+
 ## Les nouveautés de la 3.6
 
 - Plus léger : moins de processeur et de mémoire pendant une vidéo, surtout sur les télés et en 1080p
@@ -79,7 +86,7 @@ Mod créé par **xolde**. Mode histoire uniquement.
 1. Ferme le jeu.
 2. Télécharge le zip, puis clic droit et **Extraire tout**.
 3. Double-clique sur **Installer.bat**. Il te demande ta langue, trouve ton jeu, copie le mod et te propose d'ajouter ViceHook s'il te manque.
-4. Lance le jeu et appuie sur **F5**.
+4. Lance le jeu, sors ton téléphone et choisis **ViceTV**, ou appuie sur **F5**.
 
 Il te faut GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vicehook) 0.29.2 ou plus récent (inclus dans le zip) et Windows 10 ou 11. Le mod a été testé avec VODKA 0.9.2.
 
@@ -97,6 +104,8 @@ Il te faut GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/v
 | Valider / revenir | Entrée / Retour | A / B |
 | Changer d'onglet | Tab | LB / RB |
 
+Le raccourci LB + RB se coupe dans les Réglages.
+
 Devant une télé du jeu, appuie sur **F5** pour y mettre ViceTV. Avec le mod Homestead, change simplement de chaîne.
 
 ## Est-ce que c'est sûr ?
@@ -110,13 +119,13 @@ Devant une télé du jeu, appuie sur **F5** pour y mettre ViceTV. Avec le mod Ho
 Windows ou ton antivirus peuvent afficher un avertissement : les fichiers ne sont pas signés, et un mod s'ajoute au jeu pendant qu'il tourne. Pour vérifier que ton zip est le bon, compare son empreinte :
 
 ```powershell
-Get-FileHash "ViceTV-3.6-par-xolde.zip"
+Get-FileHash "ViceTV-3.7-par-xolde.zip"
 ```
 
 | Fichier | SHA-256 |
 |---|---|
-| ViceTV-3.6-par-xolde.zip | `e7cd27b3790abd0cd9c6a56350cda33c3b2ec6779939f02f82bf379009e1e30c` |
-| ViceTV.asi | `7a7edb5b532cd2a032773c121ef279931f9eb9d50a2e4d3e3a6f6fb7025ac92c` |
+| ViceTV-3.7-par-xolde.zip | `00a22a4914a228974f90ffbf973c2ad9045b8fb7f4b6bc61d292c2d6e21f6e83` |
+| ViceTV.asi | `56675300771486643a2dcdf2d2655e67e4f4a08d223f7a4988633dee5e2f30d7` |
 
 ## Bon à savoir
 

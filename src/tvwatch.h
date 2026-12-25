@@ -16,6 +16,8 @@ void tvWatchHooks();           // ensuite, sur un fil à part : les accroches
 void tvWatchTick();            // fil des scripts, à chaque image du jeu
 void tvWatchKey(DWORD vk);     // une touche ou un bouton vient d'être appuyé (n'importe quel fil)
 bool tvWatchNow(GameTv& tv);   // une télé allumée, juste devant le joueur
+bool tvWatchOf(Entity e, GameTv& tv);  // cette télé-là, si le jeu ou Homestead y passe quelque chose
+bool tvLevel(float up);        // à cette hauteur au-dessus du joueur, elle est au même étage que lui
 int tvWatchChange(GameTv& tv); // le joueur vient de changer de chaîne sur la télé devant lui : +1, -1, ou 0 (vrai une fois)
 bool tvWatchStill(const GameTv& tv);  // elle est toujours là et allumée
 void tvWatchMute(bool on);     // coupe le son des vidéos du jeu tant que ViceTV est à l'écran, puis le remet

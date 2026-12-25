@@ -333,10 +333,13 @@ void quiet() {  // sous ViceTV, les télés d'à côté se taisent
         }
     }
 }
+}  // namespace
+bool tvLevel(float up) { return up > -1.8f && up < 2.6f; }
+namespace {
 bool facing(Entity e, float reach) {  // devant le joueur, et dans l'image
     const Vector3 c = CAM::GET_FINAL_RENDERED_CAM_COORD(), r = CAM::GET_FINAL_RENDERED_CAM_ROT(2), p = ENTITY::GET_ENTITY_COORDS(e, FALSE);
     const Vector3 me = ENTITY::GET_ENTITY_COORDS(PLAYER::PLAYER_PED_ID(), FALSE);
-    if (std::sqrt((p.x - me.x) * (p.x - me.x) + (p.y - me.y) * (p.y - me.y)) > reach || std::fabs(p.z - me.z) > 3) return false;
+    if (std::sqrt((p.x - me.x) * (p.x - me.x) + (p.y - me.y) * (p.y - me.y)) > reach || !tvLevel(p.z - me.z)) return false;
     const float fx = -std::sin(r.z), fy = std::cos(r.z), dx = p.x - c.x, dy = p.y - c.y, l = std::sqrt(dx * dx + dy * dy);
     return l < 0.3f || (dx * fx + dy * fy) / l > 0.6f;
 }
@@ -434,6 +437,15 @@ bool tvWatchNow(GameTv& tv) {  // la télé allumée que le joueur a devant lui
     const Tv* best = nullptr;
     for (const Tv& t : copy) if (t.used && (t.on || t.hs) && t.hasEnt && t.near_ && facing(t.ent, 4.5f) && (!best || t.dist < best->dist)) best = &t;
     return best && give(*best, tv);
+}
+bool tvWatchOf(Entity e, GameTv& tv) {
+    Tv copy[kTvs];
+    {
+        Hold l;
+        std::copy(g_tv, g_tv + kTvs, copy);
+    }
+    for (const Tv& t : copy) if (t.used && (t.on || t.hs) && t.hasEnt && t.ent.a == e.a && t.ent.b == e.b) return give(t, tv);
+    return false;
 }
 int tvWatchChange(GameTv& tv) {
     Tv t;

@@ -117,7 +117,7 @@ std::function<int(FrameP*, int)> g_ahead;
 std::function<uint64_t()> g_shown;
 std::atomic<bool> g_direct{false};
 uint64_t g_wantSerial = 0;
-int g_splash = 0;                   // 1 et 2 : l'image de contrôle, claire à gauche puis à droite
+int g_splash = 0;                   // 1 et 2 : l'image de contrôle, claire à gauche puis à droite ; 3 et 4 : la mesure
 std::atomic<float> g_gamma{1};
 std::vector<uint32_t> g_px;         // RGBA, prête à copier
 uint64_t g_pxSerial = 0;
@@ -126,12 +126,23 @@ uint8_t* g_map[kRing] = {};         // mémoire partagée avec la carte graphiqu
 UINT g_pitch = 0;                   // connue une fois cette mémoire créée
 int g_ready = -1;                   // la case prête à partir, ou -1 : l'image est encore dans g_px
 uint64_t g_slotOf[kRing] = {};      // l'image de la vidéo que contient chaque case, 0 pour les autres
-// Une télé agrandie par le jeu ne montre que le bas de sa surface, étiré en hauteur : agrandie 1,8 fois, les 55 % du bas
-// (mesuré sur une photo du jeu). On dessine donc tout dans cette partie, et l'image retrouve ses proportions.
-std::atomic<float> g_grow{1};
+// Une télé agrandie par le jeu ne montre que le bas de sa surface : 9/16, quelle que soit la taille (vu sur deux vidéos du jeu,
+// à 1,81 et à 2,38). On dessine donc tout dans la partie visible, mesurée à la première image de contrôle réussie.
+constexpr int kCut = kH * 7 / 16;
+std::atomic<int> g_top{0}, g_bot{kH};
+constexpr int kBands = 32;           // bandes de la mesure ; le numéro de chacune est écrit en couleurs, sur deux images
+int gray(int n) { return n ^ (n >> 1); }
 void compose(const FrameP& v, const FrameP& u, int splash, uint8_t* to, size_t pitch) {  // écrit ligne par ligne, sans jamais relire : TO est à la carte graphique
-    const int top = g_grow > 1.001f ? std::clamp(int(std::lround(kH * (1 - 1 / g_grow))), 0, kH - 200) : 0, rows = kH - top;  // la partie visible
+    const int top = std::clamp(g_top.load(), 0, kH - 200), bot = std::clamp(g_bot.load(), top + 200, kH), rows = bot - top;  // la partie visible
     static std::vector<uint32_t> o(kW), black(kW, 0xFF000000u);
+    if (splash >= 3) {  // la mesure : de haut en bas, le numéro de la bande
+        for (int y = 0; y < kH; y++) {
+            const int code = gray(y * kBands / kH), b = splash == 3 ? code >> 2 : code & 3;
+            std::fill(o.begin(), o.end(), 0xFF000000u | (b & 4 ? 0x8C0000u : 0x120000u) | (b & 2 ? 0x6600u : 0x0D00u) | (b & 1 ? 0xFFu : 0x0Cu));
+            memcpy(to + size_t(y) * pitch, o.data(), size_t(kW) * 4);
+        }
+        return;
+    }
     if (splash) {
         const int s = 220, sy = s * rows / 720, x0 = (kW - s) / 2, y0 = top + (rows - sy) / 2;
         for (int y = 0; y < kH; y++) {
@@ -251,11 +262,24 @@ void want() {  // verrou tenu
 }
 
 // ---- Contrôle : six points de l'écran, relus dans l'image finale du jeu
-struct Probe { std::atomic<int> ask{0}; int phase = 0; float x[6], y[6]; bool in[6]; float luma[3][6]; } g_probe;  // ask : 0 rien, 1 demandé, 2 copie en route, 3 lu
+struct Probe { std::atomic<int> ask{0}; int phase = 0; float x[6], y[6]; bool in[6]; float luma[5][6], rgb[5][6][3]; } g_probe;  // ask : 0 rien, 1 demandé, 2 copie en route, 3 lu
 ID3D12Resource* g_back = nullptr;
 int g_backWait = 0;
 D3D12_PLACED_SUBRESOURCE_FOOTPRINT g_backFp[6];
 bool g_backIn[6];
+void colors(const uint8_t* p, DXGI_FORMAT f, float o[3]) {  // rouge, vert, bleu
+    uint32_t v;
+    memcpy(&v, p, 4);
+    if (f == DXGI_FORMAT_R10G10B10A2_UNORM || f == DXGI_FORMAT_R10G10B10A2_TYPELESS) o[0] = (v & 1023) / 1023.f, o[1] = (v >> 10 & 1023) / 1023.f, o[2] = (v >> 20 & 1023) / 1023.f;
+    else if (f == DXGI_FORMAT_R16G16B16A16_FLOAT || f == DXGI_FORMAT_R16G16B16A16_TYPELESS) {
+        uint16_t h[3];
+        memcpy(h, p, 6);
+        for (int i = 0; i < 3; i++) { const int e = h[i] >> 10 & 31; o[i] = e && h[i] < 0x8000 ? std::sqrt(std::min(1.f, std::ldexp(1024.f + (h[i] & 1023), e - 25))) : 0; }
+    } else {
+        const bool bgr = f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+        o[0] = p[bgr ? 2 : 0] / 255.f, o[1] = p[1] / 255.f, o[2] = p[bgr ? 0 : 2] / 255.f;
+    }
+}
 float bright(const uint8_t* p, DXGI_FORMAT f) {
     uint32_t v;
     memcpy(&v, p, 4);
@@ -320,6 +344,12 @@ Entity g_ent;                        // la télé qui porte l'image
 // 0 : on pose la surface. 1 : l'écran est d'abord réveillé par une vidéo du jeu. 2 : une jumelle toute neuve prend la
 // place du décor. 3 et 4 : une télé dont on sait qu'elle marche, à la même place, dans un sens puis dans l'autre.
 constexpr uint64_t kSure = 0xD7D2BDD6378113FEull;  // prop_am_tv_04b, celle de Homestead
+constexpr uint64_t kBlind = 0x672C237754F9D0FFull;  // 2,84 m de large : son écran ne montre aucune surface, même réveillé (contrôlé dans le jeu)
+bool g_scaled = false;               // la jumelle est agrandie
+int g_cutTop = -1, g_cutBot = kH;    // sa partie visible, une fois mesurée
+float g_scale = 1, g_cutAt = 0;      // son agrandissement, et celui de la mesure
+bool cutKnown() { return g_cutTop >= 0 && std::fabs(g_cutAt - g_scale) < 0.03f; }
+std::wstring cutFile() { return g_paths.dir + L"\\cadre.txt"; }
 bool g_small = false;
 bool g_lit = false;                  // c'est nous qui avons allumé cette télé
 bool g_wasOn = false;                // elle marchait déjà avant nous
@@ -343,6 +373,39 @@ void loadKnown() {
         while (fscanf(f, "%llx %d %d", &m, &h, &w) == 3) if (w >= 0 && w <= 4) { char b[40]; snprintf(b, sizeof(b), "%016llX %d", m, h ? 1 : 0), g_known[b] = w; }
         fclose(f);
     }
+    if (FILE* f = _wfopen(cutFile().c_str(), L"rb")) {
+        int a, b;
+        if (fscanf(f, "%d %d %f", &a, &b, &g_cutAt) == 3 && a >= 0 && b <= kH && b - a >= 300) g_cutTop = a, g_cutBot = b;
+        fclose(f);
+    }
+}
+// La partie visible, d'après deux points de l'écran (au quart et aux trois quarts) et la bande que chacun montre
+void measured() {
+    float row[2];
+    for (int k = 0; k < 2; k++) {
+        const int i = k ? 2 : 0;  // la ligne du haut, celle du bas ; côté gauche : clair à la phase 1, sombre à la 2
+        int code = 0;
+        for (int n = 3; n <= 4; n++) for (int c = 0; c < 3; c++) {
+            const float hi = g_probe.rgb[1][i][c], lo = g_probe.rgb[2][i][c];
+            if (hi - lo < 0.03f) return tvLog("écran : mesure impossible, couleurs trop proches (%.2f, %.2f)", lo, hi);
+            const int bit = g_probe.rgb[n][i][c] > (hi + lo) / 2 ? 1 << c : 0;
+            if (n == 3) code |= bit << 2;
+            else if (c < 2) code |= bit;
+        }
+        int band = 0;
+        for (int g = code; g; g >>= 1) band ^= g;
+        row[k] = (band + 0.5f) * kH / kBands;
+    }
+    const float per = (row[1] - row[0]) / 0.5f;
+    int a = (int)std::lround(row[0] - 0.25f * per), b = (int)std::lround(row[0] + 0.75f * per);
+    const int rawA = a, rawB = b;
+    if (std::abs(b - kH) < 60) b = kH;
+    if (std::abs(a) < 60) a = 0;
+    if (std::abs(a - kCut) < 60) a = kCut;
+    if (a < 0 || b > kH || b - a < 300) return tvLog("écran : mesure écartée (%d à %d)", rawA, rawB);
+    g_cutTop = a, g_cutBot = b, g_cutAt = g_scale;
+    if (FILE* f = _wfopen(cutFile().c_str(), L"wb")) fprintf(f, "%d %d %.3f\r\n", a, b, g_scale), fclose(f);
+    tvLog("écran : partie visible mesurée : lignes %d à %d sur %d (brut %d à %d)", a, b, kH, rawA, rawB);
 }
 void saveKnown() {
     if (FILE* f = _wfopen(knownFile().c_str(), L"wb")) {
@@ -362,7 +425,7 @@ void leaveBody() {  // tout ce qu'une façon a mis en place
         alignas(16) Entity e = g_twin;
         OBJECT::DELETE_OBJECT((Any)&e);
     }
-    g_grow = 1;
+    g_top = 0, g_bot = kH, g_scaled = false;
     if (g_hasTwin) g_hasTwin = false, g_body = true;  // on remesure l'originale
     g_ent = g_first;
 }
@@ -399,7 +462,8 @@ bool twin(uint64_t model, bool same, bool turned) {
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(o, at, FALSE, FALSE, FALSE, 0);
     ENTITY::SET_ENTITY_ROTATION(o, rot, 2, TRUE);
     if (grow != 1) vh::invoke<void>(0xCC3E4B57B7CE42ABull, o, grow);
-    g_grow = grow;
+    g_scaled = grow != 1, g_scale = grow;
+    g_top = !g_scaled ? 0 : cutKnown() ? g_cutTop : kCut, g_bot = g_scaled && cutKnown() ? g_cutBot : kH;
     if (same) OBJECT::SET_OBJECT_TINT_INDEX(o, OBJECT::GET_OBJECT_TINT_INDEX(g_first));
     if (const int in = INTERIOR::GET_INTERIOR_FROM_ENTITY(g_first)) INTERIOR::FORCE_ROOM_FOR_ENTITY(o, in, INTERIOR::GET_ROOM_KEY_FROM_ENTITY(g_first));
     ENTITY::SET_ENTITY_VISIBLE(o, TRUE);
@@ -469,7 +533,8 @@ bool ecranOuvre(const GameTv& tv, const Mur& m) {
     auto k = g_known.find(knownKey());
     if (k != g_known.end() && k->second < 0) return tvLog("écran : cette télé n'accepte pas l'image, déjà essayé"), false;
     // une télé éteinte ne prend jamais la surface telle quelle : on commence par la réveiller et l'allumer
-    g_ways = {1, 2, 3, 4, 0};
+    if (m.model == kBlind) g_ways = {3, 4};  // celle-là, on le sait : inutile de faire attendre devant des essais ratés
+    else g_ways = {1, 2, 3, 4, 0};
     if (k != g_known.end()) {
         g_ways.erase(std::remove(g_ways.begin(), g_ways.end(), k->second), g_ways.end());
         g_ways.insert(g_ways.begin(), k->second);
@@ -596,7 +661,7 @@ Ecran ecranTick(const float* clip, float aspect, bool phone, const std::function
                 for (int side = 0; side < 2; side++) {
                     const int i = r + side * 3;
                     bool ok = false;
-                    if (g_phase == 2) ok = g_probe.in[i] && look(i, pu[i]);
+                    if (g_phase >= 2) ok = g_probe.in[i] && look(i, pu[i]);
                     else for (float d : {0.17f, 0.28f, 0.40f}) if (!ok && look(i, side ? 1 - d : d)) ok = true, pu[i] = side ? 1 - d : d;
                     two &= ok;
                 }
@@ -621,11 +686,18 @@ Ecran ecranTick(const float* clip, float aspect, bool phone, const std::function
     } else if (g_probe.ask == 3) {
         g_probe.ask = 0;
         if (g_phase == 1) { g_phase = 2, g_phaseAt = now, splash(2); return g_verdict; }
+        if (g_phase == 3) { g_phase = 4, g_phaseAt = now, splash(4); return g_verdict; }
+        if (g_phase == 4) {
+            measured();
+            if (cutKnown()) g_top = g_cutTop, g_bot = g_cutBot;
+            return end(true, "contrôlé et mesuré");
+        }
         const auto& L = g_probe.luma;
         float best = 0;
         for (int i = 0; i < 3; i++) if (g_probe.in[i]) best = std::max(best, std::min(L[1][i] - L[1][i + 3], L[2][i + 3] - L[2][i]));  // clair à gauche, puis à droite
         const int r = g_probe.in[1] ? 1 : g_probe.in[0] ? 0 : 2;
         tvLog("écran : contrôle %d, écart de lumière %.3f (gauche %.2f puis %.2f, droite %.2f puis %.2f ; lignes %d%d%d)", g_round + 1, best, L[1][r], L[2][r], L[1][r + 3], L[2][r + 3], g_probe.in[0], g_probe.in[1], g_probe.in[2]);
+        if (best > 0.05f && g_scaled && !cutKnown() && g_probe.in[0] && g_probe.in[2]) { g_phase = 3, g_phaseAt = now, splash(3); return g_verdict; }
         if (best > 0.05f) return end(true, "contrôlé");
         const int last = g_ways.empty() || g_home ? 3 : g_way == 0 || g_way == 3 ? 1 : 2;
         if (phone) g_soft = true;
@@ -786,9 +858,15 @@ void ecranPresent(const VhPresent* in) {
         if (SUCCEEDED(g_back->Map(0, nullptr, (void**)&m))) {
             const int bpp = in->format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4;
             for (int i = 0; i < 6; i++) {
-                float s = 0;
-                if (g_backIn[i]) for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) s += bright(m + g_backFp[i].Offset + y * g_backFp[i].Footprint.RowPitch + x * bpp, (DXGI_FORMAT)in->format) / 256;
+                float s = 0, rgb[3] = {};
+                if (g_backIn[i]) for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
+                    const uint8_t* at = m + g_backFp[i].Offset + y * g_backFp[i].Footprint.RowPitch + x * bpp;
+                    float c[3];
+                    s += bright(at, (DXGI_FORMAT)in->format) / 256, colors(at, (DXGI_FORMAT)in->format, c);
+                    for (int k = 0; k < 3; k++) rgb[k] += c[k] / 256;
+                }
                 g_probe.luma[g_probe.phase][i] = s;
+                memcpy(g_probe.rgb[g_probe.phase][i], rgb, sizeof(rgb));
             }
             const D3D12_RANGE none{0, 0};
             g_back->Unmap(0, &none);

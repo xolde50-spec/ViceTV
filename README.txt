@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.6
+  ViceTV 3.7
   YouTube and Twitch right inside GTA VI
   Mod made by xolde
 ==============================================================
@@ -51,7 +51,8 @@ INSTALL
    Enter for English, or to keep the language you already use.
    If ViceHook is missing, it offers to install it too.
    If Windows shows a warning, it is because the file is not signed.
-4. Start the game, load your save and press F5.
+4. Start the game and load your save. Take out your phone and choose
+   ViceTV, or press F5.
 
 To update, do the same again: your settings and favourites are kept.
 
@@ -92,6 +93,7 @@ In a car
 On a controller, once the app is closed
    LB + RB together ................. pause / play
    LB + RB held for 1 second ........ quit the video
+   You can turn this off in the Settings: "Pause / stop: LB + RB".
 
 Watch on a TV in the game
    Stand in front of a TV and press F5.
