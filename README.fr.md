@@ -26,6 +26,13 @@ Mod créé par **xolde**. Mode histoire uniquement.
 
 <img src="images/reglages.png" alt="La page Réglages de ViceTV sur le téléphone" width="260">
 
+## Les nouveautés de la 3.8
+
+Désolé pour cette deuxième mise à jour le même jour ! La 3.8 est juste là pour corriger un bug.
+
+- Corrigé : sur certaines télés, l'image était étirée et le haut était coupé. Elle s'affiche maintenant en entier, au bon format
+- La première fois que tu utilises un type de télé que ViceTV ne connaît pas encore, il affiche des couleurs pendant une ou deux secondes pour mesurer l'écran. C'est normal, et ça n'arrive qu'une fois par type de télé
+
 ## Les nouveautés de la 3.7
 
 - Corrigé : la très grande télé murale qui restait noire affiche maintenant l'image, et elle remplit l'écran
@@ -119,13 +126,13 @@ Devant une télé du jeu, appuie sur **F5** pour y mettre ViceTV. Avec le mod Ho
 Windows ou ton antivirus peuvent afficher un avertissement : les fichiers ne sont pas signés, et un mod s'ajoute au jeu pendant qu'il tourne. Pour vérifier que ton zip est le bon, compare son empreinte :
 
 ```powershell
-Get-FileHash "ViceTV-3.7-par-xolde.zip"
+Get-FileHash "ViceTV-3.8-par-xolde.zip"
 ```
 
 | Fichier | SHA-256 |
 |---|---|
-| ViceTV-3.7-par-xolde.zip | `00a22a4914a228974f90ffbf973c2ad9045b8fb7f4b6bc61d292c2d6e21f6e83` |
-| ViceTV.asi | `56675300771486643a2dcdf2d2655e67e4f4a08d223f7a4988633dee5e2f30d7` |
+| ViceTV-3.8-par-xolde.zip | `0620c09cf08ae4d82b16eab029620aa216503d67c9bcd6dd94602ca688e3ffa8` |
+| ViceTV.asi | `7d96ba347df035493b1c51f8229078a6f87f52cb3c94d9940f69f4466b20644d` |
 
 ## Bon à savoir
 

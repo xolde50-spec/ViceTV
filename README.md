@@ -26,6 +26,13 @@ Mod made by **xolde**. Story mode only.
 
 <img src="images/settings.png" alt="The ViceTV settings page on the phone" width="260">
 
+## New in 3.8
+
+Sorry for this second update on the same day! 3.8 is only here to fix a bug.
+
+- Fixed: on some TVs the picture was stretched and its top was cut off. It now shows whole, in the right format
+- The first time you use a type of TV ViceTV does not know yet, it shows colours for a second or two to measure the screen. This is normal, and happens once per type of TV
+
 ## New in 3.7
 
 - Fixed: the very large wall TV that stayed black now shows the picture, and it fills the screen
@@ -119,13 +126,13 @@ In front of a TV in the game, press **F5** to put ViceTV on it. With the Homeste
 Windows or your antivirus may show a warning: the files are not signed, and a mod attaches to the game while it runs. To check that you have the right zip, compare its fingerprint:
 
 ```powershell
-Get-FileHash "ViceTV-3.7-par-xolde.zip"
+Get-FileHash "ViceTV-3.8-par-xolde.zip"
 ```
 
 | File | SHA-256 |
 |---|---|
-| ViceTV-3.7-par-xolde.zip | `00a22a4914a228974f90ffbf973c2ad9045b8fb7f4b6bc61d292c2d6e21f6e83` |
-| ViceTV.asi | `56675300771486643a2dcdf2d2655e67e4f4a08d223f7a4988633dee5e2f30d7` |
+| ViceTV-3.8-par-xolde.zip | `0620c09cf08ae4d82b16eab029620aa216503d67c9bcd6dd94602ca688e3ffa8` |
+| ViceTV.asi | `7d96ba347df035493b1c51f8229078a6f87f52cb3c94d9940f69f4466b20644d` |
 
 ## Good to know
 

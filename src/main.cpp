@@ -23,7 +23,7 @@
 HMODULE g_mod;
 static Player* g_player;  // jamais détruit : ses fils peuvent finir après nous
 
-constexpr const char* kVersion = "3.7";
+constexpr const char* kVersion = "3.8";
 
 // ---- Réglages et fichiers
 struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; bool langSet = false, chain = true, level = true, pad = true; std::string keyName = "F5"; } g_set;

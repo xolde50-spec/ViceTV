@@ -117,7 +117,7 @@ std::function<int(FrameP*, int)> g_ahead;
 std::function<uint64_t()> g_shown;
 std::atomic<bool> g_direct{false};
 uint64_t g_wantSerial = 0;
-int g_splash = 0;                   // 1 et 2 : l'image de contrôle, claire à gauche puis à droite ; 3 et 4 : la mesure
+int g_splash = 0;                   // 1 et 2 : l'image de contrôle, claire à gauche puis à droite ; 3 à 6 : la mesure
 std::atomic<float> g_gamma{1};
 std::vector<uint32_t> g_px;         // RGBA, prête à copier
 uint64_t g_pxSerial = 0;
@@ -126,19 +126,24 @@ uint8_t* g_map[kRing] = {};         // mémoire partagée avec la carte graphiqu
 UINT g_pitch = 0;                   // connue une fois cette mémoire créée
 int g_ready = -1;                   // la case prête à partir, ou -1 : l'image est encore dans g_px
 uint64_t g_slotOf[kRing] = {};      // l'image de la vidéo que contient chaque case, 0 pour les autres
-// Une télé agrandie par le jeu ne montre que le bas de sa surface : 9/16, quelle que soit la taille (vu sur deux vidéos du jeu,
-// à 1,81 et à 2,38). On dessine donc tout dans la partie visible, mesurée à la première image de contrôle réussie.
+// Certaines télés ne montrent qu'une partie de leur surface : la 04b, celle de Homestead, seulement les 9/16 du bas (vu sur
+// trois vidéos du jeu, à toutes les tailles). On dessine tout dans la partie visible, mesurée une fois par modèle.
 constexpr int kCut = kH * 7 / 16;
-std::atomic<int> g_top{0}, g_bot{kH};
-constexpr int kBands = 32;           // bandes de la mesure ; le numéro de chacune est écrit en couleurs, sur deux images
+std::atomic<int> g_top{0}, g_bot{kH}, g_left{0}, g_right{kW};
+constexpr int kBands = 32;           // bandes de la mesure ; le numéro de chacune est écrit en couleurs, sur deux images par sens
 int gray(int n) { return n ^ (n >> 1); }
 void compose(const FrameP& v, const FrameP& u, int splash, uint8_t* to, size_t pitch) {  // écrit ligne par ligne, sans jamais relire : TO est à la carte graphique
+    const int left = std::clamp(g_left.load(), 0, kW - 200), right = std::clamp(g_right.load(), left + 200, kW);
     const int top = std::clamp(g_top.load(), 0, kH - 200), bot = std::clamp(g_bot.load(), top + 200, kH), rows = bot - top;  // la partie visible
     static std::vector<uint32_t> o(kW), black(kW, 0xFF000000u);
-    if (splash >= 3) {  // la mesure : de haut en bas, le numéro de la bande
+    if (splash >= 3) {  // la mesure : le numéro de la bande, de haut en bas (3 et 4), puis de gauche à droite (5 et 6)
+        auto color = [&](int band) {
+            const int code = gray(band), b = splash & 1 ? code >> 2 : code & 3;
+            return 0xFF000000u | (b & 4 ? 0x8C0000u : 0x120000u) | (b & 2 ? 0x6600u : 0x0D00u) | (b & 1 ? 0xFFu : 0x0Cu);
+        };
+        if (splash >= 5) for (int x = 0; x < kW; x++) o[x] = color(x * kBands / kW);
         for (int y = 0; y < kH; y++) {
-            const int code = gray(y * kBands / kH), b = splash == 3 ? code >> 2 : code & 3;
-            std::fill(o.begin(), o.end(), 0xFF000000u | (b & 4 ? 0x8C0000u : 0x120000u) | (b & 2 ? 0x6600u : 0x0D00u) | (b & 1 ? 0xFFu : 0x0Cu));
+            if (splash < 5) std::fill(o.begin(), o.end(), color(y * kBands / kH));
             memcpy(to + size_t(y) * pitch, o.data(), size_t(kW) * 4);
         }
         return;
@@ -201,7 +206,12 @@ void compose(const FrameP& v, const FrameP& u, int splash, uint8_t* to, size_t p
         }
         swapRow(out1.data(), kW, o.data());
         if (want != 1) for (uint32_t& p : o) p = lut[0][p & 255] | lut[1][p >> 8 & 255] | lut[2][p >> 16 & 255];
-        memcpy(d, o.data(), size_t(kW) * 4);
+        if (left || right < kW) {  // en largeur aussi : serrée dans la partie visible
+            static std::vector<uint32_t> narrow(kW);
+            std::fill(narrow.begin(), narrow.end(), 0xFF000000u);
+            stretchRow(o.data(), kW, narrow.data() + left, right - left);
+            memcpy(d, narrow.data(), size_t(kW) * 4);
+        } else memcpy(d, o.data(), size_t(kW) * 4);
     }
 }
 void worker() {
@@ -262,7 +272,7 @@ void want() {  // verrou tenu
 }
 
 // ---- Contrôle : six points de l'écran, relus dans l'image finale du jeu
-struct Probe { std::atomic<int> ask{0}; int phase = 0; float x[6], y[6]; bool in[6]; float luma[5][6], rgb[5][6][3]; } g_probe;  // ask : 0 rien, 1 demandé, 2 copie en route, 3 lu
+struct Probe { std::atomic<int> ask{0}; int phase = 0; float x[6], y[6]; bool in[6]; float luma[7][6], rgb[7][6][3]; } g_probe;  // ask : 0 rien, 1 demandé, 2 copie en route, 3 lu
 ID3D12Resource* g_back = nullptr;
 int g_backWait = 0;
 D3D12_PLACED_SUBRESOURCE_FOOTPRINT g_backFp[6];
@@ -334,7 +344,7 @@ std::string mark() {
     return b;
 }
 void setMark(const char* s) { if (FILE* f = _wfopen(guard().c_str(), L"wb")) fputs(s, f), fclose(f); }
-ULONGLONG g_openAt = 0, g_phaseAt = 0;
+ULONGLONG g_openAt = 0, g_phaseAt = 0, g_firstAt = 0;
 int g_phase = 0, g_round = 0, g_fails = 0;
 bool g_hiddenSaid = false;
 bool g_fresh = false;                // surface refaite pendant cet essai
@@ -345,11 +355,18 @@ Entity g_ent;                        // la télé qui porte l'image
 // place du décor. 3 et 4 : une télé dont on sait qu'elle marche, à la même place, dans un sens puis dans l'autre.
 constexpr uint64_t kSure = 0xD7D2BDD6378113FEull;  // prop_am_tv_04b, celle de Homestead
 constexpr uint64_t kBlind = 0x672C237754F9D0FFull;  // 2,84 m de large : son écran ne montre aucune surface, même réveillé (contrôlé dans le jeu)
-bool g_scaled = false;               // la jumelle est agrandie
-int g_cutTop = -1, g_cutBot = kH;    // sa partie visible, une fois mesurée
-float g_scale = 1, g_cutAt = 0;      // son agrandissement, et celui de la mesure
-bool cutKnown() { return g_cutTop >= 0 && std::fabs(g_cutAt - g_scale) < 0.03f; }
-std::wstring cutFile() { return g_paths.dir + L"\\cadre.txt"; }
+uint64_t g_bodyModel = 0;            // la télé qui porte l'image, jumelle comprise
+struct Cadre { int t, b, l, r; };    // la partie de la surface qu'un modèle montre
+std::map<uint64_t, Cadre> g_cadres = {  // ces trois-là, vues dans le jeu
+    {kSure, {kCut, kH, 0, kW}}, {0xEE565D7A35A64654ull, {0, kH, 0, kW}}, {0x5E8929157760868Eull, {0, kH, 0, kW}}};
+std::vector<uint64_t> g_measured;    // celles mesurées chez le joueur
+std::wstring cutFile() { return g_paths.dir + L"\\cadres.txt"; }
+bool cutKnown() { return g_cadres.count(g_bodyModel) != 0; }
+void applyCut() {
+    const auto k = g_cadres.find(g_bodyModel);
+    const Cadre c = k == g_cadres.end() ? Cadre{0, kH, 0, kW} : k->second;
+    g_top = c.t, g_bot = c.b, g_left = c.l, g_right = c.r;
+}
 bool g_small = false;
 bool g_lit = false;                  // c'est nous qui avons allumé cette télé
 bool g_wasOn = false;                // elle marchait déjà avant nous
@@ -374,38 +391,49 @@ void loadKnown() {
         fclose(f);
     }
     if (FILE* f = _wfopen(cutFile().c_str(), L"rb")) {
-        int a, b;
-        if (fscanf(f, "%d %d %f", &a, &b, &g_cutAt) == 3 && a >= 0 && b <= kH && b - a >= 300) g_cutTop = a, g_cutBot = b;
+        unsigned long long m;
+        Cadre c;
+        while (fscanf(f, "%llx %d %d %d %d", &m, &c.t, &c.b, &c.l, &c.r) == 5)
+            if (c.t >= 0 && c.b <= kH && c.b - c.t >= 300 && c.l >= 0 && c.r <= kW && c.r - c.l >= 300 && !g_cadres.count(m)) g_cadres[m] = c, g_measured.push_back(m);
         fclose(f);
     }
 }
-// La partie visible, d'après deux points de l'écran (au quart et aux trois quarts) et la bande que chacun montre
-void measured() {
-    float row[2];
-    for (int k = 0; k < 2; k++) {
-        const int i = k ? 2 : 0;  // la ligne du haut, celle du bas ; côté gauche : clair à la phase 1, sombre à la 2
-        int code = 0;
-        for (int n = 3; n <= 4; n++) for (int c = 0; c < 3; c++) {
-            const float hi = g_probe.rgb[1][i][c], lo = g_probe.rgb[2][i][c];
-            if (hi - lo < 0.03f) return tvLog("écran : mesure impossible, couleurs trop proches (%.2f, %.2f)", lo, hi);
-            const int bit = g_probe.rgb[n][i][c] > (hi + lo) / 2 ? 1 << c : 0;
-            if (n == 3) code |= bit << 2;
-            else if (c < 2) code |= bit;
-        }
-        int band = 0;
-        for (int g = code; g; g >>= 1) band ^= g;
-        row[k] = (band + 0.5f) * kH / kBands;
+// Le numéro de la bande vue par le point I : ses couleurs claires et sombres sont connues par les images 1 et 2
+bool bandAt(int i, int first, int& band) {
+    const int on = i < 3 ? 1 : 2, off = 3 - on;
+    int code = 0;
+    for (int n = 0; n < 2; n++) for (int c = 0; c < (n ? 2 : 3); c++) {
+        const float hi = g_probe.rgb[on][i][c], lo = g_probe.rgb[off][i][c];
+        if (hi - lo < 0.025f) return false;
+        if (g_probe.rgb[first + n][i][c] > (hi + lo) / 2) code |= 1 << (n ? c : c + 2);
     }
-    const float per = (row[1] - row[0]) / 0.5f;
-    int a = (int)std::lround(row[0] - 0.25f * per), b = (int)std::lround(row[0] + 0.75f * per);
-    const int rawA = a, rawB = b;
-    if (std::abs(b - kH) < 60) b = kH;
-    if (std::abs(a) < 60) a = 0;
-    if (std::abs(a - kCut) < 60) a = kCut;
-    if (a < 0 || b > kH || b - a < 300) return tvLog("écran : mesure écartée (%d à %d)", rawA, rawB);
-    g_cutTop = a, g_cutBot = b, g_cutAt = g_scale;
-    if (FILE* f = _wfopen(cutFile().c_str(), L"wb")) fprintf(f, "%d %d %.3f\r\n", a, b, g_scale), fclose(f);
-    tvLog("écran : partie visible mesurée : lignes %d à %d sur %d (brut %d à %d)", a, b, kH, rawA, rawB);
+    band = 0;
+    for (int g = code; g; g >>= 1) band ^= g;
+    return true;
+}
+// La partie visible, d'après la bande que montrent quelques points de l'écran dont on connaît la place
+void measured(const float* u) {
+    int a0, a1, b0, b1;
+    if (!bandAt(0, 3, a0) || !bandAt(2, 3, a1) || !bandAt(1, 5, b0) || !bandAt(4, 5, b1)) return tvLog("écran : mesure impossible, couleurs trop proches");
+    auto span = [](int p, int q, float at, float to, int size, int& lo, int& hi) {
+        const float x = (p + 0.5f) * size / kBands, y = (q + 0.5f) * size / kBands, per = (y - x) / (to - at);
+        lo = (int)std::lround(x - at * per), hi = (int)std::lround(x + (1 - at) * per);
+    };
+    Cadre c;
+    span(a0, a1, 0.25f, 0.75f, kH, c.t, c.b), span(b0, b1, u[1], u[4], kW, c.l, c.r);
+    const Cadre raw = c;
+    if (std::abs(c.t) < 80) c.t = 0;
+    if (std::abs(c.t - kCut) < 60) c.t = kCut;
+    if (std::abs(c.b - kH) < 80) c.b = kH;
+    if (std::abs(c.l) < 90) c.l = 0;
+    if (std::abs(c.r - kW) < 90) c.r = kW;
+    if (c.t < 0 || c.b > kH || c.b - c.t < 300 || c.l < 0 || c.r > kW || c.r - c.l < 300) return tvLog("écran : mesure écartée (lignes %d à %d, colonnes %d à %d)", raw.t, raw.b, raw.l, raw.r);
+    g_cadres[g_bodyModel] = c, g_measured.push_back(g_bodyModel);
+    if (FILE* f = _wfopen(cutFile().c_str(), L"wb")) {
+        for (uint64_t m : g_measured) { const Cadre& k = g_cadres[m]; fprintf(f, "%016llX %d %d %d %d\r\n", (unsigned long long)m, k.t, k.b, k.l, k.r); }
+        fclose(f);
+    }
+    tvLog("écran : partie visible du modèle %016llX : lignes %d à %d, colonnes %d à %d (brut %d à %d, %d à %d)", (unsigned long long)g_bodyModel, c.t, c.b, c.l, c.r, raw.t, raw.b, raw.l, raw.r);
 }
 void saveKnown() {
     if (FILE* f = _wfopen(knownFile().c_str(), L"wb")) {
@@ -425,7 +453,7 @@ void leaveBody() {  // tout ce qu'une façon a mis en place
         alignas(16) Entity e = g_twin;
         OBJECT::DELETE_OBJECT((Any)&e);
     }
-    g_top = 0, g_bot = kH, g_scaled = false;
+    g_bodyModel = 0, applyCut();
     if (g_hasTwin) g_hasTwin = false, g_body = true;  // on remesure l'originale
     g_ent = g_first;
 }
@@ -462,8 +490,6 @@ bool twin(uint64_t model, bool same, bool turned) {
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(o, at, FALSE, FALSE, FALSE, 0);
     ENTITY::SET_ENTITY_ROTATION(o, rot, 2, TRUE);
     if (grow != 1) vh::invoke<void>(0xCC3E4B57B7CE42ABull, o, grow);
-    g_scaled = grow != 1, g_scale = grow;
-    g_top = !g_scaled ? 0 : cutKnown() ? g_cutTop : kCut, g_bot = g_scaled && cutKnown() ? g_cutBot : kH;
     if (same) OBJECT::SET_OBJECT_TINT_INDEX(o, OBJECT::GET_OBJECT_TINT_INDEX(g_first));
     if (const int in = INTERIOR::GET_INTERIOR_FROM_ENTITY(g_first)) INTERIOR::FORCE_ROOM_FOR_ENTITY(o, in, INTERIOR::GET_ROOM_KEY_FROM_ENTITY(g_first));
     ENTITY::SET_ENTITY_VISIBLE(o, TRUE);
@@ -489,6 +515,7 @@ bool nextWay() {  // passe à la façon suivante ; faux s'il n'y en a plus
         if (g_way >= 1 && (g_warm = tvWarmStart()) >= 0) g_step = 0;
         g_openAt = g_phaseAt = GetTickCount64(), g_phase = -1, g_round = 0, g_probe.ask = 0, g_copies = 0;
         const uint64_t m = vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, g_ent);
+        g_bodyModel = m, applyCut();
         tvLog("écran : façon %d%s, modèle %016llX, %u écrans (#%08X), sur l'objet #%08X, dessinable %d", g_way, g_way && g_step ? " (le jeu refuse la vidéo de réveil)" : "", (unsigned long long)m, vh::invoke<uint32_t>(0xBB2B5BD41887D70Dull, m),
               vh::invoke<uint32_t>(0x667EB624B4425D48ull, m, 0), vh::invoke<uint32_t>(0x0966BC4A9F574FC6ull, g_ent, 0), ENTITY::DOES_ENTITY_HAVE_DRAWABLE(g_ent));
         return true;
@@ -542,9 +569,9 @@ bool ecranOuvre(const GameTv& tv, const Mur& m) {
     g_all = g_ways, g_soft = g_wait = false;
     g_fresh = g_hiddenSaid = false;
     g_verdict = Ecran::Essai;
-    g_look = true, g_on = true;
-    splash(0);
+    g_look = true, g_on = true, g_firstAt = GetTickCount64();
     if (!nextWay()) return g_on = false, g_verdict = Ecran::Non, false;
+    splash(0);  // après : la partie visible dépend de la télé retenue
     return true;
 }
 bool ecranCorps(Entity& e) {
@@ -630,7 +657,7 @@ Ecran ecranTick(const float* clip, float aspect, bool phone, const std::function
         if (g_listen != 1 || !prepare()) return end(false, "pas de surface", false);
         g_phase = 0, g_openAt = g_phaseAt = now;
         const auto k = g_sure.find({g_first.a, g_first.b});
-        if (k != g_sure.end() && k->second == g_way && !g_fresh) return end(true, "déjà contrôlée");
+        if (k != g_sure.end() && k->second == g_way && !g_fresh && cutKnown()) return end(true, "déjà contrôlée");
         return g_verdict;
     }
     if (!g_rt || !g_copies) return now - g_openAt > 2500 ? end(false, "surface absente") : g_verdict;
@@ -667,6 +694,8 @@ Ecran ecranTick(const float* clip, float aspect, bool phone, const std::function
                 }
                 g_probe.in[r] = g_probe.in[r + 3] = two, any |= two;
             }
+            // un modèle jamais mesuré : il faut voir l'écran en entier. En attendant, la vidéo passe ; on n'insiste pas plus de vingt secondes
+            if (!cutKnown() && (g_phase >= 3 || now - g_firstAt < 20000)) any = g_probe.in[0] && g_probe.in[1] && g_probe.in[2];
         }
         if (!any) {
             if (g_phase || !g_hiddenSaid) {
@@ -686,10 +715,11 @@ Ecran ecranTick(const float* clip, float aspect, bool phone, const std::function
     } else if (g_probe.ask == 3) {
         g_probe.ask = 0;
         if (g_phase == 1) { g_phase = 2, g_phaseAt = now, splash(2); return g_verdict; }
-        if (g_phase == 3) { g_phase = 4, g_phaseAt = now, splash(4); return g_verdict; }
-        if (g_phase == 4) {
-            measured();
-            if (cutKnown()) g_top = g_cutTop, g_bot = g_cutBot;
+        if (g_phase >= 3 && g_phase < 6) { g_phase++, g_phaseAt = now, splash(g_phase); return g_verdict; }
+        if (g_phase == 6) {
+            measured(pu);
+            g_cadres.insert({g_bodyModel, {0, kH, 0, kW}});  // mesure ratée : en entier, et on ne recommence pas de toute la partie
+            applyCut();
             return end(true, "contrôlé et mesuré");
         }
         const auto& L = g_probe.luma;
@@ -697,7 +727,7 @@ Ecran ecranTick(const float* clip, float aspect, bool phone, const std::function
         for (int i = 0; i < 3; i++) if (g_probe.in[i]) best = std::max(best, std::min(L[1][i] - L[1][i + 3], L[2][i + 3] - L[2][i]));  // clair à gauche, puis à droite
         const int r = g_probe.in[1] ? 1 : g_probe.in[0] ? 0 : 2;
         tvLog("écran : contrôle %d, écart de lumière %.3f (gauche %.2f puis %.2f, droite %.2f puis %.2f ; lignes %d%d%d)", g_round + 1, best, L[1][r], L[2][r], L[1][r + 3], L[2][r + 3], g_probe.in[0], g_probe.in[1], g_probe.in[2]);
-        if (best > 0.05f && g_scaled && !cutKnown() && g_probe.in[0] && g_probe.in[2]) { g_phase = 3, g_phaseAt = now, splash(3); return g_verdict; }
+        if (best > 0.05f && !cutKnown() && g_probe.in[0] && g_probe.in[1] && g_probe.in[2]) { g_phase = 3, g_phaseAt = now, splash(3); return g_verdict; }
         if (best > 0.05f) return end(true, "contrôlé");
         const int last = g_ways.empty() || g_home ? 3 : g_way == 0 || g_way == 3 ? 1 : 2;
         if (phone) g_soft = true;
