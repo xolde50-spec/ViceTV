@@ -15,6 +15,7 @@ void ecranFerme(const GameTv& tv);
 Ecran ecranTick(const float* clip, float aspect, bool phone, const std::function<bool(float, float)>& clear);  // les quatre coins de l'écran vus par la caméra (nul : hors champ), pour vérifier que l'image y est
 void ecranImage(FrameP video, FrameP ui);  // ce qu'il doit montrer
 void ecranLumiere(int n);
+void ecranFormat(int n);                   // 0 auto, 1 entier, 2 bas, 3 haut, 4 centre, 5 en 4:3, 6 en 21:9
 // AHEAD : l'image du moment et les suivantes ; SHOWN : le numéro de celle du moment
 void ecranSource(std::function<int(FrameP*, int)> ahead, std::function<uint64_t()> shown);
 void ecranPresent(const VhPresent* in);        // fil du dessin

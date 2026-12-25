@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.8
+  ViceTV 3.9
   YouTube and Twitch right inside GTA VI
   Mod made by xolde
 ==============================================================
@@ -165,6 +165,8 @@ IF SOMETHING GOES WRONG
   https://github.com/yt-dlp/yt-dlp/releases
   rename it yt-dlp.zip and put it in ViceTV\tools, game closed. The mod
   does the rest when it starts.
+- The picture is cut off or stretched on a TV: Settings, "TV format".
+  Leave it on Auto, or try the others if a TV still looks wrong.
 - The picture on the TV causes trouble: Settings, "Picture on the TV",
   choose "Overlay".
 - To ask for help, give your ViceTV version and the message you see. No

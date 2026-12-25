@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.8
+  ViceTV 3.9
   YouTube et Twitch directement dans GTA VI
   Mod créé par xolde
 ==============================================================
@@ -185,6 +185,8 @@ EN CAS DE PROBLÈME
   https://github.com/yt-dlp/yt-dlp/releases
   renomme-le yt-dlp.zip et mets-le dans ViceTV\tools, jeu fermé. Le mod
   s'occupe du reste au lancement.
+- L'image est coupée ou étirée sur une télé : Réglages, "Format de la
+  télé". Laisse Auto, ou essaie les autres si une télé reste mal cadrée.
 - L'image sur la télé pose problème : Réglages, "Image sur la télé",
   choisis "Par-dessus".
 - Pour demander de l'aide, donne ta version de ViceTV et le message que

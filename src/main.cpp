@@ -23,10 +23,10 @@
 HMODULE g_mod;
 static Player* g_player;  // jamais détruit : ses fils peuvent finir après nous
 
-constexpr const char* kVersion = "3.8";
+constexpr const char* kVersion = "3.9";
 
 // ---- Réglages et fichiers
-struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0; bool langSet = false, chain = true, level = true, pad = true; std::string keyName = "F5"; } g_set;
+struct Settings { int quality = 480, volume = 80, key = VK_F5, delay = 1, inside = 1, light = 0, format = 0; bool langSet = false, chain = true, level = true, pad = true; std::string keyName = "F5"; } g_set;
 static std::vector<Vid> g_fav;
 static std::vector<Tv> g_tvs;
 static std::vector<std::string> g_history;
@@ -68,11 +68,11 @@ static bool setKey(const std::string& v) {
     return true;
 }
 static void saveSettings() {
-    char b[1200];
+    char b[1600];
     snprintf(b, sizeof(b),
              "; ViceTV\r\n; language : en, fr, es, de, pt, it, pl, ru, tr, zh, ja, ko\r\nlangue=%s\r\n; qualite : 360, 480, 720 ou 1080\r\nqualite=%d\r\nvolume=%d\r\n; toutes les videos au meme niveau / same loudness : 0, 1\r\nvolume_auto=%d\r\n"
-             "; touche qui ouvre l'appli : une lettre, ou F1 a F12\r\ntouche_rapide=%s\r\n; si l'image de la tele glisse quand tu tournes la camera : 0, 1, 2 ou 3\r\nretard=%d\r\n; l'image dans l'ecran meme de la tele : 1, ou dessinee par-dessus : 0\r\nintegre=%d\r\nlumiere=%d\r\n; enchainer les videos / autoplay : 0, 1\r\nenchainer=%d\r\n; LB + RB a la manette, appli fermee : pause, gardes : arret / controller shortcut : 0, 1\r\nraccourci_manette=%d\r\n",
-             kLangs[g_lang].code, g_set.quality, g_set.volume, g_set.level, g_set.keyName.c_str(), g_set.delay, g_set.inside, g_set.light, g_set.chain, g_set.pad);
+             "; touche qui ouvre l'appli : une lettre, ou F1 a F12\r\ntouche_rapide=%s\r\n; si l'image de la tele glisse quand tu tournes la camera : 0, 1, 2 ou 3\r\nretard=%d\r\n; l'image dans l'ecran meme de la tele : 1, ou dessinee par-dessus : 0\r\nintegre=%d\r\nlumiere=%d\r\n; enchainer les videos / autoplay : 0, 1\r\nenchainer=%d\r\n; LB + RB a la manette, appli fermee : pause, gardes : arret / controller shortcut : 0, 1\r\nraccourci_manette=%d\r\n; format de la tele / TV format : 0 auto, 1 entier (full), 2 bas (bottom), 3 haut (top), 4 centre (center), 5 = 4:3, 6 = 21:9\r\nformat_tele=%d\r\n",
+             kLangs[g_lang].code, g_set.quality, g_set.volume, g_set.level, g_set.keyName.c_str(), g_set.delay, g_set.inside, g_set.light, g_set.chain, g_set.pad, g_set.format);
     writeAll(g_paths.dir + L"\\ViceTV.ini", b);
 }
 static void loadSettings() {
@@ -91,6 +91,7 @@ static void loadSettings() {
         else if (k == "integre") g_set.inside = n != 0;
         else if (k == "lumiere") g_set.light = std::clamp(n, 0, 2);
         else if (k == "enchainer") g_set.chain = n != 0;
+        else if (k == "format_tele") g_set.format = std::clamp(n, 0, 6);
         else if (k == "raccourci_manette") g_set.pad = n != 0;
         else if (k == "touche_rapide") setKey(v);
     }
@@ -1277,7 +1278,7 @@ static void drawSet() {
     float y = 96;
     const bool adjust = g_tvOn && !g_remote && g_ecran != Ecran::Oui;
     const std::string nv = newVersion();
-    const int rows = 11 + adjust + !nv.empty();
+    const int rows = 11 + (g_set.inside != 0) + adjust + !nv.empty();
     g_sh = g_big ? std::min(52.f, 590.f / rows - 6) : std::min(62.f, 714.f / rows - 8);  // tout tient au-dessus de la barre du bas
     if (adjust) setting(6006, IcMove, T("Ajuster l'image sur cette télé"), "", y, nullptr, [] { g_fix = true; });
     setting(6009, IcGlobe, T("Langue"), kLangs[g_lang].name, y, [](int d) {
@@ -1303,6 +1304,10 @@ static void drawSet() {
     }, nullptr);
     setting(6013, IcPause, T("Pause / arrêt : LB + RB"), g_set.pad ? T("Oui") : T("Non"), y, [](int) { g_set.pad = !g_set.pad, saveSettings(); return true; }, nullptr);
     setting(6007, IcTv, T("Image sur la télé"), g_set.inside ? T("Intégrée") : T("Par-dessus"), y, [](int) { g_set.inside = !g_set.inside, saveSettings(), g_ecranAgain = true; return true; }, nullptr);
+    if (g_set.inside) {
+        const char* f[] = {T("Auto"), T("Entier"), T("Bas"), T("Haut"), T("Centre"), "4:3", "21:9"};
+        setting(6014, IcFull, T("Format de la télé"), f[g_set.format], y, [](int d) { g_set.format = (g_set.format + d + 7) % 7, saveSettings(), ecranFormat(g_set.format); return true; }, nullptr);
+    }
     if (g_set.inside) setting(6008, IcQuality, T("Lumière de la télé"), g_set.light == 1 ? T("Plus claire") : g_set.light == 2 ? T("Plus sombre") : T("Normale"), y, [](int d) { g_set.light = (g_set.light + d + 3) % 3, saveSettings(), ecranLumiere(g_set.light); return true; }, nullptr);
     else setting(6003, IcTv, T("Stabilité sur la télé"), T("Niveau ") + std::to_string(g_set.delay), y, [](int d) { g_set.delay = (g_set.delay + d + 4) % 4, saveSettings(); return true; }, nullptr);
     setting(6010, IcReplay, T("Enchaîner les vidéos"), g_set.chain ? T("Oui") : T("Non"), y, [](int) { g_set.chain = !g_set.chain, g_nextAt = 0, saveSettings(); return true; }, nullptr);
@@ -2234,7 +2239,7 @@ static void enterTv(const GameTv& tv) {
     if (g_page != Play || !playingNow()) tabTo(g_tab);
     tvWatchMute(true);
     tvWatchHold(&g_gtv);  // plus de programme derrière
-    ecranLumiere(g_set.light);
+    ecranLumiere(g_set.light), ecranFormat(g_set.format);
     g_ecran = g_set.inside && ecranOuvre(g_gtv, wall()) ? Ecran::Essai : Ecran::Non;
     if (g_ecran == Ecran::Essai && ecranNeuve()) showNotification((std::string(T("ViceTV : ")) + T("Réglage de cette télé, un instant…")).c_str());
     openApp(true);

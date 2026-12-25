@@ -26,6 +26,12 @@ Mod made by **xolde**. Story mode only.
 
 <img src="images/settings.png" alt="The ViceTV settings page on the phone" width="260">
 
+## New in 3.9
+
+- New setting: TV format. Leave it on Auto, or choose Full, Bottom, Top, Center, 4:3 or 21:9 if the picture does not fit a TV
+- Better Auto: ViceTV now checks each TV one by one, because two TVs of the same model can show the picture differently
+- Fixed: on some TVs the picture was still in the wrong format in 3.8
+
 ## New in 3.8
 
 Sorry for this second update on the same day! 3.8 is only here to fix a bug.
@@ -126,13 +132,13 @@ In front of a TV in the game, press **F5** to put ViceTV on it. With the Homeste
 Windows or your antivirus may show a warning: the files are not signed, and a mod attaches to the game while it runs. To check that you have the right zip, compare its fingerprint:
 
 ```powershell
-Get-FileHash "ViceTV-3.8-par-xolde.zip"
+Get-FileHash "ViceTV-3.9-par-xolde.zip"
 ```
 
 | File | SHA-256 |
 |---|---|
-| ViceTV-3.8-par-xolde.zip | `0620c09cf08ae4d82b16eab029620aa216503d67c9bcd6dd94602ca688e3ffa8` |
-| ViceTV.asi | `7d96ba347df035493b1c51f8229078a6f87f52cb3c94d9940f69f4466b20644d` |
+| ViceTV-3.9-par-xolde.zip | `17f6caa27578c05a2f5051838dc2daf50369df6553427a845ba0c2b2acf3d99d` |
+| ViceTV.asi | `a077622cb23b07ed3bf3213d71bac8b6974b61e830b2d0c7cb1853127295ab83` |
 
 ## Good to know
 
