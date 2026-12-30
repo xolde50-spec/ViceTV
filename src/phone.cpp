@@ -220,6 +220,7 @@ void onField(uint64_t, const uint64_t* args, int argc, const uint64_t*) {
     for (uint32_t i = 0; i < g.count; i++) g_ids[i] = ids[i];
     g_idN = (int)g.count;
     g_landed = ours;
+    if (!ours && g_focus == kApp) g_focus = 0;  // une grille neuve sans notre icône : elle ne peut pas y être choisie, c'est un reste de la fois d'avant
     if (ours || !g_ok || g.count < 6 || !(from == 0x44 || from == 0x48 || from == 0x90 || from == 0x9C)) return;
     // grille complète : Réglages y est (et la case de Homestead s'il est installé), ou elle ne bouge plus
     static uint32_t seen = 0;
@@ -374,3 +375,4 @@ bool phoneTileLanded() { return g_landed; }
 bool phoneTileFocused() { return g_landed && g_home && g_focus == kApp; }
 bool phoneTileChosen() { return g_chosen.exchange(false); }
 bool phoneOnHome() { return g_home; }
+void phoneClosed() { g_home = false, g_landed = false, g_focus = 0; }

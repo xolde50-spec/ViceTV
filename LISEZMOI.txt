@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.9
+  ViceTV 4.0
   YouTube et Twitch directement dans GTA VI
   Mod créé par xolde
 ==============================================================
@@ -18,6 +18,7 @@ CE QUE LE MOD APPORTE
 - Twitch : les directs français, la recherche de chaînes et la page de
   chaque chaîne avec ses rediffusions et ses clips, même quand elle est
   hors ligne.
+- Un petit navigateur : l'onglet Web ouvre le site que tu veux.
 - Les télés du jeu : ViceTV s'affiche dans l'écran même de la télé.
 - 5 façons de regarder : sur le téléphone, en paysage, en plein écran,
   sur une télé, ou dans un coin de l'écran pendant que tu joues.
@@ -42,7 +43,10 @@ CE QU'IL FAUT
 - Le mod Homestead est un plus, pas une obligation : il ajoute le
   changement de chaîne sur les télés.
 
-Le mod a été fait et testé avec VODKA 0.9.2.
+- Pour l'onglet Web : Edge ou Chrome (Edge est déjà dans Windows).
+
+ViceTV marche avec Tequila, Vodka, Vodka Continued et les autres
+lanceurs qui chargent les mods ViceHook.
 
 
 INSTALLATION
@@ -140,6 +144,17 @@ Reprise, historique et playlists
    À la fin d'une vidéo, la suivante part après 5 secondes. Ça se coupe
    dans les Réglages, "Enchaîner les vidéos".
 
+Aller sur un site
+   Onglet "Web", puis choisis la barre du haut et écris une adresse ou
+   une recherche.
+   Croix ou flèches ................. choisir un lien, défiler
+   A ou Entrée ...................... ouvrir
+   X ................................ curseur libre, pour viser où tu
+                                      veux ; X encore pour l'arrêter
+   Y ................................ écrire dans la case choisie
+   B ................................ page d'avant
+   "Tout effacer" oublie les sites, les cookies et les connexions.
+
 Regarder en jouant
    Dans le lecteur, choisis "Coin", ou "Paysage" puis F5.
 
@@ -156,7 +171,8 @@ LES RÉGLAGES
 ------------
 Dans l'onglet Réglages de l'appli : langue, qualité, volume, touche de l'appli
 (F5, F1, B, P ou M), image et lumière de la télé,
-enchaînement des vidéos.
+enchaînement des vidéos, moteur de recherche de l'onglet Web (Brave,
+DuckDuckGo ou Google).
 "Volume automatique" met toutes les vidéos, musiques et directs à peu
 près au même niveau. Si tout te paraît moins fort qu'avant, monte le
 volume.
@@ -167,6 +183,11 @@ Si ton PC peine, baisse-la. En plein écran, monte en 720p ou
 
 EN CAS DE PROBLÈME
 ------------------
+- L'installateur ne trouve pas ton jeu : choisis le dossier où se trouve
+  tequila.exe, vodka.exe ou vodka-continued.exe.
+- Un site demande si tu es un robot, ou refuse de s'ouvrir : ViceTV ne
+  contourne pas ces vérifications. Essaie un autre site. Si ça arrive
+  quand tu cherches : Réglages, "Moteur de recherche", choisis Brave.
 - Rien ne se passe avec F5 : vérifie que ViceHook.dll est bien dans le
   même dossier que ViceTV.asi, ou relance Installer.bat.
 - Tu utilises aussi VISE : garde ViceTV et le vrai ViceHook.dll dans le
@@ -202,9 +223,13 @@ BON À SAVOIR
   restent réservées aux abonnés.
 - Le téléphone en paysage est dessiné à l'écran : le jeu ne permet pas
   de tourner celui que le personnage tient.
-- Le mod ne demande aucun compte ni mot de passe. Tes favoris et tes
+- Pour YouTube et Twitch, aucun compte ni mot de passe. Tes favoris, tes
   recherches et ton historique restent sur ton PC, dans le dossier
   ViceTV.
+- L'onglet Web lance l'Edge (ou le Chrome) de ton PC, sans fenêtre, avec
+  son propre dossier ViceTV\web : il ne voit rien de ton navigateur
+  habituel. Les sites que tu ouvres voient ta visite et ce que tu y
+  écris, comme partout. Il s'arrête une minute après, et avec le jeu.
 - À chaque partie, il demande à GitHub si une nouvelle version existe et
   te prévient. Il ne télécharge rien tout seul.
 - Pour le désinstaller : supprime ViceTV.asi et le dossier ViceTV.

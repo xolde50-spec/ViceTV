@@ -1,4 +1,4 @@
-﻿# ViceTV 3.9, créé par xolde : copie le mod dans le dossier "mods" du jeu, et ViceHook s'il manque.
+﻿# ViceTV 4.0, créé par xolde : copie le mod dans le dossier "mods" du jeu, et ViceHook s'il manque.
 param([string]$Dossier, [string[]]$Chercher, [switch]$SansQuestion, [string]$Langue)
 $ErrorActionPreference = 'Stop'
 $ici = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -34,7 +34,7 @@ function Voir($p) { [bool]($p -and [IO.Directory]::Exists($p)) }
 
 Write-Host ''
 Dire '=============================================' 'Magenta'
-Dire (L ' ViceTV 3.9 : YouTube et Twitch dans GTA VI' ' ViceTV 3.9: YouTube and Twitch in GTA VI') 'White'
+Dire (L ' ViceTV 4.0 : YouTube et Twitch dans GTA VI' ' ViceTV 4.0: YouTube and Twitch in GTA VI') 'White'
 Dire (L ' créé par xolde' ' made by xolde') 'White'
 Dire '=============================================' 'Magenta'
 Write-Host ''
@@ -48,7 +48,7 @@ foreach ($f in $fichiers) {
 
 # Le jeu garde ses mods ouverts : il doit être fermé
 while ($true) {
-    $jeu = @(Get-Process -Name 'game_scarlett_master', 'vodka', 'larp', 'victory', 'darner' -ErrorAction SilentlyContinue)
+    $jeu = @(Get-Process -Name 'game_scarlett_master', 'tequila', 'tequila-native', 'vodka', 'vodka-native', 'vodka-continued', 'hustler', 'larp', 'victory', 'darner' -ErrorAction SilentlyContinue)
     if (-not $jeu.Count) { break }
     if ($SansQuestion) { Fin (L 'Le jeu est ouvert. Ferme-le et relance.' 'The game is open. Close it and start again.') }
     Dire (L 'Le jeu est ouvert. Ferme-le, puis appuie sur Entrée ici.' 'The game is open. Close it, then press Enter here.') 'Yellow'
@@ -63,13 +63,19 @@ function Ajouter($d, [switch]$Neuf) {  # Neuf : le jeu est là, mais son dossier
     foreach ($t in $trouves) { if ($t -ieq $d) { return } }
     $trouves.Add($d)
 }
+$lanceurs = 'tequila.exe', 'vodka-continued.exe', 'vodka.exe'  # ceux qui ont leur dossier mods juste à côté
+function EstJeu($d) {
+    foreach ($x in $lanceurs) { if ([IO.File]::Exists((Join-Path $d $x))) { return $true } }
+    return $false
+}
 function Fouiller($racine, $fond) {
     $exclus = 'Windows', 'AppData', '$Recycle.Bin', 'System Volume Information', 'ProgramData', 'node_modules', 'WinSxS'
     $file = New-Object System.Collections.Generic.Queue[object]
     $file.Enqueue(@($racine, 0))
     while ($file.Count) {
         $d, $n = $file.Dequeue()
-        if ([IO.File]::Exists((Join-Path $d 'vodka.exe'))) { Ajouter (Join-Path $d 'mods') -Neuf }
+        $jeuIci = EstJeu $d
+        if ($jeuIci) { Ajouter (Join-Path $d 'mods') -Neuf }
         if ([IO.File]::Exists((Join-Path $d 'larp.exe'))) {
             $haut = [IO.Path]::GetDirectoryName($d)
             if ($haut -and [IO.Path]::GetFileName($d) -ieq 'bin' -and (Voir (Join-Path $haut 'mods'))) { Ajouter (Join-Path $haut 'mods') }
@@ -79,17 +85,18 @@ function Fouiller($racine, $fond) {
         try { $sous = [IO.Directory]::GetDirectories($d) } catch { continue }
         foreach ($s in $sous) {
             if ($exclus -contains [IO.Path]::GetFileName($s)) { continue }
+            if ($jeuIci -and [IO.Path]::GetFileName($s) -ieq 'native') { continue }  # Tequila y garde un second tequila.exe, sans mods
             try { if ([IO.File]::GetAttributes($s) -band [IO.FileAttributes]::ReparsePoint) { continue } } catch { continue }
             $file.Enqueue(@($s, ($n + 1)))
         }
     }
 }
 function Choisir {
-    Dire (L 'Choisis le dossier de ton jeu, celui où se trouve vodka.exe (ou son dossier « mods »).' 'Choose your game folder, the one with vodka.exe in it (or its mods folder).') 'Yellow'
+    Dire (L 'Choisis le dossier de ton jeu, celui où se trouve tequila.exe, vodka.exe ou vodka-continued.exe (ou son dossier « mods »).' 'Choose your game folder, the one with tequila.exe, vodka.exe or vodka-continued.exe in it (or its mods folder).') 'Yellow'
     try {
         Add-Type -AssemblyName System.Windows.Forms
         $b = New-Object System.Windows.Forms.FolderBrowserDialog
-        $b.Description = (L "ViceTV : choisis le dossier de ton jeu, celui où se trouve vodka.exe" "ViceTV: choose your game folder, the one with vodka.exe in it")
+        $b.Description = (L "ViceTV : choisis le dossier de ton jeu, celui où se trouve tequila.exe, vodka.exe ou vodka-continued.exe" "ViceTV: choose your game folder, the one with tequila.exe, vodka.exe or vodka-continued.exe in it")
         if ($b.ShowDialog() -eq 'OK') { return $b.SelectedPath }
         return $null
     } catch { return (Read-Host (L '  Colle ici le chemin de ce dossier' '  Paste the path of that folder here')).Trim('"', ' ') }
@@ -129,10 +136,10 @@ function Demander($liste, $autre) {  # rend un dossier, ou rien s'il n'est pas d
 }
 $cible = $null
 $avec = @(Prets)
-if ($avec.Count -eq 1) { $cible = $avec[0] }  # ViceHook y est : c'est le bon
+if ($avec.Count -eq 1 -and $trouves.Count -eq 1) { $cible = $avec[0] }  # un seul jeu, et ViceHook y est : c'est le bon
 elseif ($Dossier -and $trouves.Count) { $cible = $trouves[0] }
 elseif ($trouves.Count) {
-    $liste = $(if ($avec.Count) { $avec } else { @($trouves) })
+    $liste = @($avec) + @($trouves | Where-Object { $avec -notcontains $_ })  # ceux qui ont déjà ViceHook d'abord
     $cible = Demander @($liste) (L 'Un autre' 'Another one')
 }
 if (-not $cible -and -not $Dossier) {
@@ -149,10 +156,12 @@ if (-not $cible -and -not $Dossier) {
 if ($cible -and -not (Voir $cible) -and $trouves -contains $cible) { [void][IO.Directory]::CreateDirectory($cible) }
 if (-not (Voir $cible)) { Fin (L "Aucun dossier choisi : rien n'a été installé." "No folder chosen: nothing was installed.") }
 # le dossier du jeu au lieu de son dossier mods ?
+$haut = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($cible).TrimEnd('\', '/'))
+if ([IO.Path]::GetFileName($cible.TrimEnd('\', '/')) -ieq 'native' -and $haut -and (EstJeu $haut)) { $cible = $haut }  # le sous-dossier de Tequila : le jeu est juste au-dessus
 if ([IO.Path]::GetFileName($cible.TrimEnd('\', '/')) -ine 'mods') {
-    if ([IO.File]::Exists((Join-Path $cible 'vodka.exe'))) { [void][IO.Directory]::CreateDirectory((Join-Path $cible 'mods')) }
+    if (EstJeu $cible) { [void][IO.Directory]::CreateDirectory((Join-Path $cible 'mods')) }
     if (Voir (Join-Path $cible 'mods')) { $cible = Join-Path $cible 'mods' }
-    elseif (-not [IO.File]::Exists((Join-Path $cible 'ViceHook.dll'))) { Fin (L "Ce n'est pas le dossier du jeu : je n'y vois ni vodka.exe, ni dossier mods. Rien n'a été installé." "This is not the game folder: no vodka.exe and no mods folder in it. Nothing was installed.") }
+    elseif (-not [IO.File]::Exists((Join-Path $cible 'ViceHook.dll'))) { Fin (L "Ce n'est pas le dossier du jeu : je n'y vois ni tequila.exe, ni vodka.exe, ni vodka-continued.exe, ni dossier mods. Rien n'a été installé." "This is not the game folder: no tequila.exe, vodka.exe or vodka-continued.exe, and no mods folder in it. Nothing was installed.") }
 }
 if ([IO.Path]::GetFullPath($cible).TrimEnd('\', '/') -ieq [IO.Path]::GetFullPath($source).TrimEnd('\', '/')) { Fin (L "C'est le dossier du zip, pas celui du jeu." "This is the zip folder, not the game folder.") }
 

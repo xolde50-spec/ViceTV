@@ -1,5 +1,5 @@
 ﻿==============================================================
-  ViceTV 3.9
+  ViceTV 4.0
   YouTube and Twitch right inside GTA VI
   Mod made by xolde
 ==============================================================
@@ -15,6 +15,7 @@ WHAT IT ADDS
 - YouTube: search, suggestions, videos by theme.
 - Twitch: live streams, channel search, and each channel's page with its
   replays and clips, even when it is offline.
+- A small browser: the Web tab opens any site you want.
 - The TVs in the game: the picture shows in the TV screen itself.
 - 5 ways to watch: phone, landscape, full screen, TV, or a corner of the
   screen while you play.
@@ -39,7 +40,10 @@ WHAT YOU NEED
 - The Homestead mod is a plus, not required: it adds channel switching
   on the TVs.
 
-Made and tested with VODKA 0.9.2.
+- For the Web tab: Edge or Chrome (Edge comes with Windows).
+
+ViceTV works with Tequila, Vodka, Vodka Continued and the other
+launchers that load ViceHook mods.
 
 
 INSTALL
@@ -123,6 +127,17 @@ Resume, history and playlists
    When a video ends, the next one starts after 5 seconds. Turn it off in
    the Settings, "Autoplay".
 
+Visit a site
+   "Web" tab, then choose the bar at the top and type an address or a
+   search.
+   D-pad or arrows .................. choose a link, scroll
+   A or Enter ....................... open
+   X ................................ free cursor, to point anywhere; X
+                                      again to stop
+   Y ................................ type in the selected box
+   B ................................ previous page
+   "Clear all" forgets the sites, cookies and sign-ins.
+
 Watch while playing
    In the player, choose "Corner", or "Landscape" then F5.
 
@@ -138,7 +153,8 @@ Radio mode, for driving
 SETTINGS
 --------
 In the app's Settings tab: language, quality, volume, app key (F5, F1, B,
-P or M), picture and brightness of the TV, autoplay.
+P or M), picture and brightness of the TV, autoplay, search engine of the
+Web tab (Brave, DuckDuckGo or Google).
 "Auto volume" brings every video, song and stream to about the same
 level. If everything sounds quieter than before, raise the volume.
 The quality also changes during a video, after a few seconds.
@@ -148,6 +164,11 @@ If your PC struggles, lower it. In full screen, go for 720p or
 
 IF SOMETHING GOES WRONG
 -----------------------
+- The installer does not find your game: choose the folder with
+  tequila.exe, vodka.exe or vodka-continued.exe in it.
+- A site asks whether you are a robot, or refuses to open: ViceTV does
+  not get around these checks. Try another site. If it happens when you
+  search: Settings, "Search engine", choose Brave.
 - F5 does nothing: check that ViceHook.dll is in the same folder as
   ViceTV.asi, or run Installer.bat again.
 - You also use VISE: keep ViceTV and the original ViceHook.dll in the
@@ -181,8 +202,12 @@ GOOD TO KNOW
 - Twitch ads still play, and subscriber-only replays stay that way.
 - The landscape phone is drawn on the screen: the game cannot turn the
   one your character holds.
-- No account, no password. Your favourites, searches and history stay
-  on your PC, in the ViceTV folder.
+- No account, no password for YouTube and Twitch. Your favourites,
+  searches and history stay on your PC, in the ViceTV folder.
+- The Web tab starts the Edge (or Chrome) of your PC, without a window,
+  with its own ViceTV\web folder: it sees nothing of your usual browser.
+  The sites you open see your visit and what you type there, as anywhere.
+  It stops one minute later, and with the game.
 - At each session it asks GitHub whether a new version exists and tells
   you. It never downloads anything by itself.
 - To uninstall: delete ViceTV.asi and the ViceTV folder. Keep ViceHook if

@@ -15,6 +15,7 @@ Mod made by **xolde**. Story mode only.
 - **A real app on the phone**, with its icon next to the others.
 - **YouTube**: search, suggestions and videos by theme.
 - **Twitch**: live streams, channel search, replays and clips, even when the channel is offline.
+- **A small browser**: a Web tab to open any site you want, with the controller.
 - **The TVs in the game**: the picture shows in the TV screen itself.
 - **5 ways to watch**: phone, landscape, full screen, TV, or a corner of the screen.
 - The phone works as a **remote**: the TV only shows the video, and you can move it from one to the other without restarting it.
@@ -25,6 +26,14 @@ Mod made by **xolde**. Story mode only.
 - **Light**: a 32 MB download, and nothing runs in the background when you are not using it.
 
 <img src="images/settings.png" alt="The ViceTV settings page on the phone" width="260">
+
+## New in 4.0
+
+- New **Web** tab: a small browser to visit any site you want, on the phone, in full screen or on a TV. Everything works with the controller
+- Searches go to Brave; you can choose DuckDuckGo or Google in the Settings
+- It uses the Edge (or Chrome) already on your PC: nothing more to download, and it stops by itself one minute later
+- Fixed: ViceTV could flicker on the screen when you opened the phone again
+- The installer now also finds Tequila and Vodka Continued, and asks which one you play on if you have several
 
 ## New in 3.9
 
@@ -101,7 +110,9 @@ Sorry for this second update on the same day! 3.8 is only here to fix a bug.
 3. Double-click **Installer.bat**. It asks for your language, finds your game, copies the mod and offers to add ViceHook if you do not have it.
 4. Start the game, take out your phone and choose **ViceTV**, or press **F5**.
 
-You need GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vicehook) 0.29.2 or newer (included in the zip) and Windows 10 or 11. Tested with VODKA 0.9.2.
+You need GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vicehook) 0.29.2 or newer (included in the zip) and Windows 10 or 11. The Web tab also needs Edge or Chrome (Edge comes with Windows).
+
+**Launchers**: ViceTV works with **Tequila**, **Vodka**, **Vodka Continued** and the other launchers that load ViceHook mods.
 
 **You also use VISE?** Keep ViceTV and the original ViceHook in the `mods` folder: VISE's own ViceHook is missing functions ViceTV needs. Your other mods can stay in `plugins` (VISE 0.9.9 or newer).
 
@@ -116,6 +127,8 @@ You need GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vic
 | Back to the current video | F | hold B |
 | Confirm / back | Enter / Backspace | A / B |
 | Change tab | Tab | LB / RB |
+| Web: choose a link, scroll | arrows | D-pad |
+| Web: free cursor, type | | X, Y |
 
 The LB + RB shortcut can be turned off in the Settings.
 
@@ -124,24 +137,29 @@ In front of a TV in the game, press **F5** to put ViceTV on it. With the Homeste
 ## Is it safe?
 
 - **The code is public**: everything the mod does can be read in [`src`](src).
-- **You can check**: building this code with `build.sh` and zig 0.17.1 gives exactly the `ViceTV.asi` and `vicetv-js.exe` in the zip.
-- **No account, no password.** Your favourites, searches and history stay on your PC.
-- **The mod connects to YouTube and Twitch** for lists, pictures and videos, and to GitHub to tell you when a new version is out. It never downloads an update by itself. It only opens another site if you give it a link to play.
+- **You can check**: building this code with `build.sh` and zig 0.17.1 gives the same program as in the zip. A few identifier bytes can change from one build to the next, so the fingerprint of your own build may be different.
+- **No account, no password** for YouTube and Twitch. Your favourites, searches and history stay on your PC.
+- **The mod connects to YouTube and Twitch** for lists, pictures and videos, and to GitHub to tell you when a new version is out. It never downloads an update by itself. It only opens another site if you give it a link to play, or if you use the Web tab.
+- **The Web tab is a real browser**: ViceTV starts the Edge (or Chrome) of your PC, without a window, and shows the page in the game. As in any browser, the sites you open see your visit and what you type there, and can set cookies. What you type in the bar goes to Brave Search when it is not an address, or to DuckDuckGo or Google if you choose them in the Settings.
+  - It has its own folder, `ViceTV\web`: it cannot see the passwords, history or favourites of your usual browser. If you sign in to a site, that sign-in stays there. **Clear all**, in the Web tab, deletes everything.
+  - Downloads, microphone, camera and location are blocked. It presents itself to sites as a normal Edge or Chrome.
+  - If you do not open the Web tab, it is never started.
 - **The installer** copies files into the game's `mods` folder. Read it here: [`installateur/installer.ps1`](installateur/installer.ps1).
 
 Windows or your antivirus may show a warning: the files are not signed, and a mod attaches to the game while it runs. To check that you have the right zip, compare its fingerprint:
 
 ```powershell
-Get-FileHash "ViceTV-3.9-par-xolde.zip"
+Get-FileHash "ViceTV-4.0-par-xolde.zip"
 ```
 
 | File | SHA-256 |
 |---|---|
-| ViceTV-3.9-par-xolde.zip | `17f6caa27578c05a2f5051838dc2daf50369df6553427a845ba0c2b2acf3d99d` |
-| ViceTV.asi | `a077622cb23b07ed3bf3213d71bac8b6974b61e830b2d0c7cb1853127295ab83` |
+| ViceTV-4.0-par-xolde.zip | `a67d5a4062c6128c518a2bf45dc2758cce7816ee2857e073aaf904775edcc337` |
+| ViceTV.asi | `a83c7669f952dbaf395ea99fbc380135b5298e23f9e55258393be439da1b8708` |
 
 ## Good to know
 
+- Some sites ask you to prove you are not a robot, and a few refuse this kind of browser. ViceTV does not get around these checks. Google and DuckDuckGo often do this: that is why the search starts on Brave.
 - Twitch ads still play, and subscriber-only replays stay that way.
 - If YouTube stops working, download `yt-dlp_win.zip` from the [latest version](https://github.com/yt-dlp/yt-dlp/releases), rename it `yt-dlp.zip` and put it in `ViceTV\tools`, game closed.
 - To uninstall: delete `ViceTV.asi` and the `ViceTV` folder in `mods`.

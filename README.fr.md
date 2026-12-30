@@ -15,6 +15,7 @@ Mod créé par **xolde**. Mode histoire uniquement.
 - **Une vraie appli sur le téléphone**, avec son icône à côté des autres.
 - **YouTube** : recherche, propositions et vidéos par thème.
 - **Twitch** : directs, recherche de chaînes, rediffusions et clips, même quand la chaîne est hors ligne.
+- **Un petit navigateur** : un onglet Web pour ouvrir le site que tu veux, à la manette.
 - **Les télés du jeu** : l'image s'affiche dans l'écran même de la télé.
 - **5 façons de regarder** : téléphone, paysage, plein écran, télé, ou coin de l'écran.
 - **Mode radio** : juste le son, téléphone rangé, pour conduire avec.
@@ -25,6 +26,14 @@ Mod créé par **xolde**. Mode histoire uniquement.
 - **Léger** : 32 Mo à télécharger, et rien ne tourne en arrière-plan quand tu ne t'en sers pas.
 
 <img src="images/reglages.png" alt="La page Réglages de ViceTV sur le téléphone" width="260">
+
+## Les nouveautés de la 4.0
+
+- Nouvel onglet **Web** : un petit navigateur pour aller sur le site que tu veux, sur le téléphone, en plein écran ou sur une télé. Tout se fait à la manette
+- La recherche passe par Brave ; tu peux choisir DuckDuckGo ou Google dans les Réglages
+- Il utilise l'Edge (ou le Chrome) déjà installé sur ton PC : rien de plus à télécharger, et il s'arrête tout seul une minute après
+- Corrigé : ViceTV pouvait clignoter à l'écran quand on rouvrait le téléphone
+- L'installateur trouve maintenant aussi Tequila et Vodka Continued, et te demande lequel choisir si tu en as plusieurs
 
 ## Les nouveautés de la 3.9
 
@@ -101,7 +110,9 @@ Désolé pour cette deuxième mise à jour le même jour ! La 3.8 est juste là 
 3. Double-clique sur **Installer.bat**. Il te demande ta langue, trouve ton jeu, copie le mod et te propose d'ajouter ViceHook s'il te manque.
 4. Lance le jeu, sors ton téléphone et choisis **ViceTV**, ou appuie sur **F5**.
 
-Il te faut GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vicehook) 0.29.2 ou plus récent (inclus dans le zip) et Windows 10 ou 11. Le mod a été testé avec VODKA 0.9.2.
+Il te faut GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/vicehook) 0.29.2 ou plus récent (inclus dans le zip) et Windows 10 ou 11. Pour l'onglet Web, il faut aussi Edge ou Chrome (Edge est déjà dans Windows).
+
+**Lanceurs** : ViceTV marche avec **Tequila**, **Vodka**, **Vodka Continued** et les autres lanceurs qui chargent les mods ViceHook.
 
 **Tu utilises aussi VISE ?** Garde ViceTV et le vrai ViceHook dans le dossier `mods` : il manque au ViceHook de VISE des fonctions dont ViceTV a besoin. Tes autres mods peuvent rester dans `plugins` (VISE 0.9.9 ou plus récent).
 
@@ -116,6 +127,8 @@ Il te faut GTA VI version **1.0.2.1**, [ViceHook](https://github.com/0x000NULL/v
 | Revenir à la vidéo en cours | F | B gardé |
 | Valider / revenir | Entrée / Retour | A / B |
 | Changer d'onglet | Tab | LB / RB |
+| Web : choisir un lien, défiler | flèches | croix |
+| Web : curseur libre, écrire | | X, Y |
 
 Le raccourci LB + RB se coupe dans les Réglages.
 
@@ -124,24 +137,29 @@ Devant une télé du jeu, appuie sur **F5** pour y mettre ViceTV. Avec le mod Ho
 ## Est-ce que c'est sûr ?
 
 - **Le code est public** : tout ce que fait le mod se lit dans le dossier [`src`](src).
-- **Tu peux vérifier** : en compilant ce code avec `build.sh` et zig 0.17.1, on obtient exactement les fichiers `ViceTV.asi` et `vicetv-js.exe` du zip.
-- **Aucun compte, aucun mot de passe.** Tes favoris, tes recherches et ton historique restent sur ton PC.
-- **Le mod se connecte à YouTube et à Twitch**, pour les listes, les images et les vidéos, et à GitHub pour te dire si une nouvelle version existe. Il ne télécharge aucune mise à jour tout seul. Il n'ouvre un autre site que si tu lui donnes toi-même un lien à lire.
+- **Tu peux vérifier** : en compilant ce code avec `build.sh` et zig 0.17.1, on obtient le même programme que dans le zip. Quelques octets d'identification peuvent changer d'une compilation à l'autre : l'empreinte de ta version peut donc être différente.
+- **Aucun compte, aucun mot de passe** pour YouTube et Twitch. Tes favoris, tes recherches et ton historique restent sur ton PC.
+- **Le mod se connecte à YouTube et à Twitch**, pour les listes, les images et les vidéos, et à GitHub pour te dire si une nouvelle version existe. Il ne télécharge aucune mise à jour tout seul. Il n'ouvre un autre site que si tu lui donnes toi-même un lien à lire, ou si tu vas dans l'onglet Web.
+- **L'onglet Web est un vrai navigateur** : ViceTV lance l'Edge (ou le Chrome) de ton PC, sans fenêtre, et montre la page dans le jeu. Comme dans tout navigateur, les sites que tu ouvres voient ta visite et ce que tu y écris, et peuvent poser des cookies. Ce que tu tapes dans la barre part chez Brave Search si ce n'est pas une adresse, ou chez DuckDuckGo ou Google si tu les choisis dans les Réglages.
+  - Il a son propre dossier, `ViceTV\web` : il ne voit ni les mots de passe, ni l'historique, ni les favoris de ton navigateur habituel. Si tu te connectes à un site, la connexion y reste. **Tout effacer**, dans l'onglet Web, supprime tout.
+  - Les téléchargements, le micro, la caméra et la position sont bloqués. Il se présente aux sites comme un Edge ou un Chrome normal.
+  - Si tu n'ouvres pas l'onglet Web, il n'est jamais lancé.
 - **L'installateur** copie des fichiers dans le dossier `mods` du jeu. Il est lisible ici : [`installateur/installer.ps1`](installateur/installer.ps1).
 
 Windows ou ton antivirus peuvent afficher un avertissement : les fichiers ne sont pas signés, et un mod s'ajoute au jeu pendant qu'il tourne. Pour vérifier que ton zip est le bon, compare son empreinte :
 
 ```powershell
-Get-FileHash "ViceTV-3.9-par-xolde.zip"
+Get-FileHash "ViceTV-4.0-par-xolde.zip"
 ```
 
 | Fichier | SHA-256 |
 |---|---|
-| ViceTV-3.9-par-xolde.zip | `17f6caa27578c05a2f5051838dc2daf50369df6553427a845ba0c2b2acf3d99d` |
-| ViceTV.asi | `a077622cb23b07ed3bf3213d71bac8b6974b61e830b2d0c7cb1853127295ab83` |
+| ViceTV-4.0-par-xolde.zip | `a67d5a4062c6128c518a2bf45dc2758cce7816ee2857e073aaf904775edcc337` |
+| ViceTV.asi | `a83c7669f952dbaf395ea99fbc380135b5298e23f9e55258393be439da1b8708` |
 
 ## Bon à savoir
 
+- Certains sites demandent de prouver que tu n'es pas un robot, et quelques-uns refusent ce genre de navigateur. ViceTV ne contourne pas ces vérifications. Google et DuckDuckGo le font souvent : c'est pour ça que la recherche commence sur Brave.
 - Les pubs Twitch passent, et les rediffusions réservées aux abonnés le restent.
 - Si YouTube ne marche plus, télécharge `yt-dlp_win.zip` depuis la [dernière version](https://github.com/yt-dlp/yt-dlp/releases), renomme-le `yt-dlp.zip` et mets-le dans `ViceTV\tools`, jeu fermé.
 - Pour désinstaller : supprime `ViceTV.asi` et le dossier `ViceTV` dans `mods`.

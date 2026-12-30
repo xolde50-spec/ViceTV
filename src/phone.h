@@ -12,3 +12,4 @@ bool phoneTileLanded();       // notre icône est dans la grille
 bool phoneTileFocused();      // elle est sélectionnée
 bool phoneTileChosen();       // elle vient d'être choisie (vrai une fois)
 bool phoneOnHome();           // l'écran d'accueil du téléphone est devant
+void phoneClosed();           // le téléphone est rangé : tout ce qu'on savait de son écran est oublié
